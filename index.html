@@ -2612,5 +2612,26 @@ boot();
 
 </script>
 <script>if("serviceWorker" in navigator&&location.protocol!=="file:")addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>
+<script>
+/* Tự khóa màn hình ngang (hoạt động khi chạy như app đã cài; trình duyệt thường cần chạm lần đầu) */
+(function(){
+  function lock(){try{var o=screen.orientation;if(o&&o.lock)o.lock('landscape').catch(function(){})}catch(e){}}
+  lock();
+  var standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  addEventListener('pointerdown',function f(){
+    removeEventListener('pointerdown',f);
+    if(standalone){lock();return}
+    var d=document.documentElement,rq=d.requestFullscreen||d.webkitRequestFullscreen;
+    if(rq&&matchMedia('(pointer:coarse)').matches){try{var p=rq.call(d);(p&&p.then?p:Promise.resolve()).then(lock).catch(function(){})}catch(e){}}
+  },{once:false});
+})();
+</script>
+<style>
+#rotHint{display:none;position:fixed;inset:0;z-index:999;background:#0a1e46f2;color:#fff;align-items:center;justify-content:center;flex-direction:column;text-align:center;font:700 20px "Baloo 2",system-ui,sans-serif;padding:20px}
+#rotHint b{font-size:64px;display:block;animation:rot 2s infinite}
+@keyframes rot{0%,30%{transform:rotate(0)}70%,100%{transform:rotate(-90deg)}}
+@media (orientation:portrait) and (max-width:700px){#rotHint{display:flex}}
+</style>
+<div id="rotHint"><div><b>📱</b>Hãy xoay ngang điện thoại<br>để chơi tốt nhất</div></div>
 </body>
 </html>
