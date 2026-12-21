@@ -1571,17 +1571,22 @@ function bigText3D(pos, text, c1, c2, emoji, sc = 1) {
   }).then(() => { scene.remove(grp); tex.dispose(); mats.forEach(m => m.dispose()); });
 }
 function reactFX(p, t, o) {
-  bigText3D(tokenWorld(p).multiplyScalar(.7).setY(TOP + 2.6), 'ỐI DỒI ÔI!', '#ffe14a', '#ff3b1f', '😱'); speak('Ối dồi ôi', 1.5, 1.05); cam.shake = Math.max(cam.shake, .35);
-  fx.emit(tokenWorld(p).setY(TOP + 1), { n: 30, shape: 1, colors: [[1, .3, .2], [1, .8, .2]], life: 1.2, size: .6, sphere: true, speed: 4 });
-  setTimeout(() => {
-    bigText3D(t.pos.clone().setY(TOP + 4.6), 'MÀI HẢ BƯỞI!', '#b6ff6e', '#12a150', '😏'); speak('Mài hả bưởi', .8, .95);
-    fx.emit(t.pos.clone().setY(TOP + 1.5), { n: 36, shape: 2, colors: [[.6, 1, .4], [1, .9, .3]], life: 1.5, size: .6, sphere: true, speed: 4 });
-  }, 1300);
-  setTimeout(() => {
+  /* Mỗi máy tự xét theo người chơi của chính máy đó (p.local / o.local), nên chơi online ai cũng thấy đúng phần của mình:
+     - BẠN rơi vào ô đối thủ        -> "ỐI DỒI ÔI!" + giọng
+     - Đối thủ rơi vào ô CỦA BẠN    -> "ÀI CHÀ NGON NUÔN!" + giọng
+     - Người khác với người khác    -> không hiện */
+  if (p.local && !(o && o.local)) {
+    bigText3D(tokenWorld(p).multiplyScalar(.7).setY(TOP + 2.6), 'ỐI DỒI ÔI!', '#ffe14a', '#ff3b1f', '😱'); speak('Ối dồi ôi', 1.5, 1.05); cam.shake = Math.max(cam.shake, .35);
+    fx.emit(tokenWorld(p).setY(TOP + 1), { n: 30, shape: 1, colors: [[1, .3, .2], [1, .8, .2]], life: 1.2, size: .6, sphere: true, speed: 4 });
+    return 1800;
+  }
+  if (o && o.local && !p.local) {
     bigText3D(t.pos.clone().multiplyScalar(.8).setY(TOP + 3.2), 'ÀI CHÀ NGON NUÔN!', '#ffe9a8', '#ff8a00', '😆'); speak('Ài chà ngon nuôn', 1.1, 1);
     for (let k = 0; k < 3; k++) setTimeout(() => fx.emit(t.pos.clone().setY(TOP + 2), { n: 24, shape: pick([1, 2, 3]), colors: RAINBOW, life: 1.6, size: .6, sphere: true, speed: 5 }), k * 250);
     cam.shake = Math.max(cam.shake, .2);
-  }, 2700);
+    return 1800;
+  }
+  return 0;
 }
 const buyoutPrice = t => Math.round((t.p + (t.t === 'prop' ? t.lv * houseCost(t) : 0)) * 1.5 / 100) * 100;
 function botWantsBuyout(p, t, price) {
@@ -1606,7 +1611,7 @@ async function payRent(p, t, roll) {
   if (o.bankrupt) return;
   if (p.inv.shield > 0) { consume(p, 'shield'); say(`🛡️ ${p.name} dùng khiên, miễn thuê ${t.n}!`); floatAt(tokenWorld(p), '🛡️ Miễn thuê!', '#7fe7ff'); fx.emit(tokenWorld(p).setY(TOP + 1), { n: 30, shape: 1, color: [.4, .9, 1], life: 1, size: .5, sphere: true, speed: 3 }); await sleep(700); return; }
   say(`${p.name} trả ${money(rent)} tiền thuê ${t.n} cho ${o.name}.`);
-  reactFX(p, t, o); await sleep(2600);
+  await sleep(reactFX(p, t, o) || 500);
   await charge(p, rent, o, 'rent');
 }
 const CARDS = [
@@ -1678,7 +1683,7 @@ async function rollFor(p) {
   if (forced) { a = lri(Math.max(1, forced - 6), Math.min(6, forced - 1)); b = forced - a; } else { a = die(); b = die(); }
   cam.shake = Math.max(cam.shake, pw / 250);
   await rollDice(a, b);
-  say(`🎲 ${p.name} tung ${a} + ${b} = ${a + b}${forced ? '' : ' (💪 lực ' + pw + '%)'}`);
+  if (p.local) say(`🎲 ${p.name} tung ${a} + ${b} = ${a + b}${forced ? '' : ' (💪 lực ' + pw + '%)'}`);
   return [a, b, a + b];
 }
 function updatePower() {
@@ -1689,7 +1694,7 @@ function updatePower() {
 }
 function updateActions() { $('#btnRoll').classList.toggle('hidden', !S.waiting); updateItemBar(); }
 async function playTurn(p) {
-  setActive(p); say(`▶ Lượt của ${p.name}`);
+  setActive(p);
   ring.position.copy(tilePos(p.pos)).setY(TOP + .03);
   if (p.type === 'bot') await botManage(p);
   let dbl = 0;
@@ -2613,25 +2618,65 @@ boot();
 </script>
 <script>if("serviceWorker" in navigator&&location.protocol!=="file:")addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>
 <script>
-/* Tự khóa màn hình ngang (hoạt động khi chạy như app đã cài; trình duyệt thường cần chạm lần đầu) */
 (function(){
+  var f=function(){try{resize()}catch(e){}};
   function lock(){try{var o=screen.orientation;if(o&&o.lock)o.lock('landscape').catch(function(){})}catch(e){}}
   lock();
-  var standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-  addEventListener('pointerdown',function f(){
-    removeEventListener('pointerdown',f);
-    if(standalone){lock();return}
+  addEventListener('orientationchange',function(){setTimeout(f,200);setTimeout(f,600)});
+  if(window.visualViewport)visualViewport.addEventListener('resize',f);
+  var st=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  addEventListener('pointerdown',function(){
+    if(st){lock();return}
     var d=document.documentElement,rq=d.requestFullscreen||d.webkitRequestFullscreen;
-    if(rq&&matchMedia('(pointer:coarse)').matches){try{var p=rq.call(d);(p&&p.then?p:Promise.resolve()).then(lock).catch(function(){})}catch(e){}}
-  },{once:false});
+    if(rq&&!document.fullscreenElement&&matchMedia('(pointer:coarse)').matches){try{var p=rq.call(d);(p&&p.then?p:Promise.resolve()).then(lock).catch(function(){})}catch(e){}}
+  },{passive:true});
 })();
 </script>
+<div id="rotHint">📱↻ Xoay ngang điện thoại để chơi vừa màn hình <button onclick="this.parentNode.remove()">✕</button></div>
 <style>
-#rotHint{display:none;position:fixed;inset:0;z-index:999;background:#0a1e46f2;color:#fff;align-items:center;justify-content:center;flex-direction:column;text-align:center;font:700 20px "Baloo 2",system-ui,sans-serif;padding:20px}
-#rotHint b{font-size:64px;display:block;animation:rot 2s infinite}
-@keyframes rot{0%,30%{transform:rotate(0)}70%,100%{transform:rotate(-90deg)}}
+#rotHint{display:none;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 4px);transform:translateX(-50%);z-index:60;background:#e63946;color:#fff;border-radius:999px;padding:6px 8px 6px 14px;font:700 13px "Baloo 2",system-ui,sans-serif;white-space:nowrap;box-shadow:0 4px 14px #0008;align-items:center;gap:8px}
+#rotHint button{border:0;background:#0003;color:#fff;border-radius:50%;width:22px;height:22px;font-weight:800}
 @media (orientation:portrait) and (max-width:700px){#rotHint{display:flex}}
+/* ===== gọn lại khi điện thoại nằm ngang (màn thấp) ===== */
+@media (orientation:landscape) and (max-height:520px){
+  .introCard{width:min(720px,96vw);padding:10px 16px;border-width:4px}
+  .logo{font-size:34px}.logo::before{font-size:26px;margin:-18px 0 0 -18px}
+  .introCard p{margin:3px 0;font-size:13px}.introCard h3{margin:6px 0 3px;font-size:15px}
+  #charPick,#newChar{gap:6px}.ch{padding:3px 2px;border-width:2px;border-radius:12px}.ch .e{font-size:28px}.ch b{font-size:11px}
+  .big{font-size:18px;padding:7px 22px;border-radius:14px}.big.sm{font-size:15px;padding:6px 14px}
+  .btn{font-size:14px;padding:5px 12px}.opts .btn{padding:4px 12px}.accBar{font-size:14px;padding:4px;margin:6px 0 3px}
+  .introCard small{display:none}.introCard input{font-size:16px;padding:5px 10px}
+  #modalCard{padding:12px 16px;width:min(420px,92vw);max-height:calc(100dvh - 12px);overflow:auto}#modalCard h3{font-size:19px;margin:0}.big-emoji{font-size:36px}
+  .shopBox{padding:10px}.shopHead h2{font-size:20px}.shopBody{gap:10px;margin-top:6px}#pvCanvas{height:190px}.sc .e{font-size:26px}#grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+  .pill{padding:5px 10px;font-size:13px}
+  #players{gap:4px}.pc{min-width:128px;padding:3px 8px 3px 6px}.pc .av{font-size:20px}.pc .mn{font-size:15px}.pc b{font-size:12px}.pc .st{font-size:10px}
+  #log div{font-size:12px;padding:3px 10px}
+  #powerBox{padding:4px 10px}.pwTop{font-size:13px}#pwBar{height:12px;margin:4px 0 2px}
+  .big#btnRoll{font-size:18px;padding:6px 26px}.it{font-size:13px;padding:2px 8px}
+}
 </style>
-<div id="rotHint"><div><b>📱</b>Hãy xoay ngang điện thoại<br>để chơi tốt nhất</div></div>
+
+<style id="fit">
+/* tự căn khung hình theo mọi kích thước / hướng màn hình */
+html,body{height:100%;height:100dvh;width:100%;position:fixed;inset:0;overscroll-behavior:none;touch-action:none}
+#stage,#stage canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#players{left:max(10px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top))}
+#topbar{right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top))}
+#actions{bottom:max(14px,env(safe-area-inset-bottom))}
+#info{left:max(10px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));max-width:calc(100vw - 20px)}
+.introCard,.shopBox{max-height:calc(100dvh - 20px)}
+@media (max-width:600px){
+  #players{top:calc(max(8px,env(safe-area-inset-top)) + 46px);left:max(8px,env(safe-area-inset-left))}
+  #log{top:calc(max(8px,env(safe-area-inset-top)) + 96px);bottom:auto;left:auto;right:8px;transform:none;width:calc(100vw - 156px);align-items:flex-end}
+  #log div{font-size:12px;padding:4px 10px}
+  #info{width:calc(100vw - 20px);bottom:auto;top:auto;bottom:150px}
+  .logo{font-size:40px}
+}
+@media (max-height:500px){
+  #log{top:56px;bottom:auto}
+  #info{bottom:8px;width:230px}
+  .logo{font-size:36px}.introCard{padding:12px 18px}.introCard h3{margin:8px 0 4px}
+}
+</style>
 </body>
 </html>
