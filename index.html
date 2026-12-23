@@ -452,7 +452,7 @@ let ACC = { list: [], cur: null };
 try { const o = JSON.parse(localStorage.getItem(ACC_KEY) || '{}'); if (Array.isArray(o.list)) ACC = { list: o.list, cur: o.cur || null }; } catch (e) { }
 function fixAccount(a) {
   a.equip = Object.assign({}, DEFEQ, a.equip || {}); a.items = Object.assign({ shield: 1, lucky: 1, jail: 0 }, a.items || {}); a.owned = a.owned || {};
-  a.coins = +a.coins || 0; a.gems = +a.gems || 0; a.char = (a.char | 0) % 4;
+  a.coins = +a.coins || 0; a.gems = +a.gems || 0; a.char = (a.char | 0) % 12; if (a.char >= 4 && !a.owned['char_' + a.char]) a.char = 0;
   a.daily = (a.daily && typeof a.daily === 'object') ? a.daily : { idx: 0, last: '' };
   a.name = String(a.name || 'Người chơi').slice(0, 14); return a;
 }
@@ -566,8 +566,8 @@ let _ch = 0;
 TILES.forEach(t => { if (XN[t.i]) { t.n = XN[t.i][0]; t.ic = XN[t.i][1]; } else if (t.t === 'chance') { t.ic = _ch++ % 2 ? '💌' : '❓'; t.n = t.ic === '❓' ? 'HỘP QUÀ BÍ ẨN' : 'THIỆP GIÁNG SINH'; } });
 const MULT = [1, 4, 10, 24, 45];
 const houseBase = t => Math.max(300, Math.round(t.p * .5 / 100) * 100);
-const houseCost = t => Math.max(300, Math.round(t.p * .5 * growth() / 100) * 100);
-const buyPrice = t => Math.round(t.p * growth() / 10) * 10;
+const houseCost = t => Math.max(300, Math.round(t.p * .5 * growth() * sk(t.owner, 'upgrade') / 100) * 100);
+const buyPrice = (t, p) => Math.round(t.p * growth() * sk(p, 'buy') / 10) * 10;
 const groupTiles = g => TILES.filter(x => x.t === 'prop' && x.g === g);
 const ownsGroup = (p, g) => groupTiles(g).every(x => x.owner === p);
 /* Tiền phạt khi dừng ô của người khác: (giá ô + tiền nâng cấp đã xây) × 1.5 – áp dụng cho mọi người chơi */
@@ -580,14 +580,39 @@ function rentBase(t) { return Math.max(2, Math.round(investOf(t) * RENT_MULT)); 
 function rentOf(t, roll) { const r = rentBase(t); return t.link ? Math.round(r * 2.5) : r; }
 const CHARS = [
   { n: 'Mèo Lucky', e: '🐱', c: 0xff9f43 }, { n: 'Rồng Con', e: '🐲', c: 0x37d67a },
-  { n: 'Robot Bi', e: '🤖', c: 0x9fb4d6 }, { n: 'Gấu Trúc', e: '🐼', c: 0xf4f4f4 }
+  { n: 'Robot Bi', e: '🤖', c: 0x9fb4d6 }, { n: 'Gấu Trúc', e: '🐼', c: 0xf4f4f4 },
+  { n: 'Ngọc Liên Tiên Tử', e: '🌸', c: 0x9fe6c8 }, { n: 'Hỏa Hồ Lô', e: '🔥', c: 0xb5272f },
+  { n: 'Bạch Vân Công Tử', e: '☁️', c: 0xf4f1e6 }, { n: 'Kiếm Tiên Tử Vân', e: '⚔️', c: 0x6a4fd0 },
+  { n: 'Optimus Prime', e: '🚛', c: 0xc4282b }, { n: 'Megatron', e: '🔫', c: 0x7b7f8a },
+  { n: 'Bumblebee', e: '🐝', c: 0xf0b81e }, { n: 'Gundam RX-78', e: '🦾', c: 0x2d5bd0 }
 ];
+/* Kỹ năng nội tại của nhân vật mua trong cửa hàng (áp dụng giống nhau trên mọi máy trong phòng) */
+const SKILLS = {
+  4: { k: 'start', v: 1.15, e: '🪷', n: 'Sen Vàng Hồi Sinh', d: '+15% tiền thưởng mỗi lần qua XUẤT PHÁT' },
+  5: { k: 'rentIn', v: 1.10, e: '🔥', n: 'Liệt Hỏa Thiêu Đốt', d: 'Thu thêm +10% tiền phạt từ người rơi vào ô của bạn' },
+  6: { k: 'rentOut', v: .90, e: '☁️', n: 'Mây Hộ Thân', d: 'Giảm 10% tiền phạt khi rơi vào ô người khác' },
+  7: { k: 'upgrade', v: .85, e: '⚔️', n: 'Kiếm Khí Tung Hoành', d: 'Nâng cấp nhà rẻ hơn 15%' },
+  8: { k: 'buy', v: .92, e: '🪓', n: 'Rìu Lửa Chỉ Huy', d: 'Mua đất trống rẻ hơn 8%' },
+  9: { k: 'buyout', v: .85, e: '💜', n: 'Cưỡng Đoạt Decepticon', d: 'Mua lại nhà đối thủ rẻ hơn 15%' },
+  10: { k: 'jail', v: 1, e: '🏎️', n: 'Tốc Độ Camaro', d: 'Vào tù chỉ bị giam 1 lượt thay vì 2' },
+  11: { k: 'tax', v: .75, e: '🛡️', n: 'Giáp Gundam', d: 'Giảm 25% thuế phải đóng' }
+};
+const sk = (p, key, def = 1) => { const q = p && SKILLS[p.kind]; return q && q.k === key ? q.v : def; };
+const skillPop = (p, key) => { const q = p && SKILLS[p.kind]; if (q && q.k === key) { try { floatAt(tokenWorld(p), q.e + ' ' + q.n, '#ffe066'); } catch (e) { } } };
 const PCOL = [0xff4d6d, 0x3a86ff, 0x2ecc71, 0xffc300, 0xa855f7, 0xff8a3d];
 
 /* =====================================================================
    CỬA HÀNG
    ===================================================================== */
 const SHOP = [
+  { id: 'char_4', cat: 'char', val: 4, name: 'Ngọc Liên Tiên Tử', emoji: '🌸', price: 30, desc: '' },
+  { id: 'char_5', cat: 'char', val: 5, name: 'Hỏa Hồ Lô', emoji: '🔥', price: 30, desc: '' },
+  { id: 'char_6', cat: 'char', val: 6, name: 'Bạch Vân Công Tử', emoji: '☁️', price: 30, desc: '' },
+  { id: 'char_7', cat: 'char', val: 7, name: 'Kiếm Tiên Tử Vân', emoji: '⚔️', price: 30, desc: '' },
+  { id: 'char_8', cat: 'char', val: 8, name: 'Optimus Prime', emoji: '🚛', price: 40, desc: '' },
+  { id: 'char_9', cat: 'char', val: 9, name: 'Megatron', emoji: '🔫', price: 40, desc: '' },
+  { id: 'char_10', cat: 'char', val: 10, name: 'Bumblebee', emoji: '🐝', price: 40, desc: '' },
+  { id: 'char_11', cat: 'char', val: 11, name: 'Gundam RX-78', emoji: '🦾', price: 40, desc: '' },
   { id: 'hat_none', cat: 'hat', val: 'none', name: 'Không mũ', emoji: '🚫', price: 0, desc: 'Giữ nguyên diện mạo gốc.' },
   { id: 'hat_party', cat: 'hat', val: 'party', name: 'Nón tiệc', emoji: '🥳', price: 6, desc: 'Nón sọc vui nhộn có chùm bông.' },
   { id: 'hat_wizard', cat: 'hat', val: 'wizard', name: 'Mũ phù thủy', emoji: '🧙', price: 10, desc: 'Mũ tím huyền bí, tăng thêm 100% độ ngầu.' },
@@ -618,7 +643,7 @@ const SHOP = [
   { id: 'item_lucky', cat: 'item', val: 'lucky', name: 'Xúc xắc may mắn', emoji: '🎯', price: 6, desc: 'Chọn tổng số bước (2–12) cho 1 lượt.' },
   { id: 'item_jail', cat: 'item', val: 'jail', name: 'Thẻ ra tù', emoji: '🔓', price: 4, desc: 'Ra tù ngay lập tức, không mất tiền.' }
 ];
-const CATS = [['hat', '🎩 Mũ'], ['skin', '✨ Chất liệu'], ['trail', '👣 Bước chân'], ['dice', '🎲 Xúc xắc'], ['fx', '🎆 Mua đất'], ['veh', '🚲 Phương tiện'], ['item', '🎒 Vật phẩm']];
+const CATS = [['char', '🧙 Nhân vật'], ['hat', '🎩 Mũ'], ['skin', '✨ Chất liệu'], ['trail', '👣 Bước chân'], ['dice', '🎲 Xúc xắc'], ['fx', '🎆 Mua đất'], ['veh', '🚲 Phương tiện'], ['item', '🎒 Vật phẩm']];
 
 /* =====================================================================
    RENDERER / SCENE
@@ -992,15 +1017,17 @@ function upgradeFX(t, p) {
 /* =====================================================================
    NHÂN VẬT
    ===================================================================== */
-const BASECOL = [0xff9a3c, 0x3fd17a, 0x8fb0e0, 0xf6f6f6];
-const BELLY = [0xfff1dc, 0xfff0b0, 0x27324d, 0xffffff];
-const HAT_Y = [1.46, 1.46, 1.4, 1.46];
+const BASECOL = [0xff9a3c, 0x3fd17a, 0x8fb0e0, 0xf6f6f6, 0x9fe6c8, 0x1d1822, 0xfbf8ee, 0x3d3180, 0xc4282b, 0x7b7f8a, 0xf0b81e, 0xf2f2f4];
+const BELLY = [0xfff1dc, 0xfff0b0, 0x27324d, 0xffffff, 0xffffff, 0xb5272f, 0xfffdf6, 0x7b5fd0, 0xffffff, 0xffffff, 0xffffff, 0xffffff];
+const HAT_Y = [1.46, 1.46, 1.4, 1.46, 2.3, 2.4, 2.45, 2.45, 2.45, 2.45, 2.2, 2.45];
 const lin = h => new THREE.Color(h).convertSRGBToLinear();
 const toon = (c, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: lin(c), roughness: .5, metalness: 0 }, o));
 const glowMat = c => new THREE.MeshStandardMaterial({ color: lin(c), emissive: lin(c), emissiveIntensity: 1.3 });
 const OUTLINE = new THREE.MeshBasicMaterial({ color: 0x1a1030, side: THREE.BackSide });
 function outlined(m, k = 1.06) { const o = new THREE.Mesh(m.geometry, OUTLINE); o.scale.setScalar(k); m.add(o); return m; }
 function makeToken(kind, color) {
+  if (kind >= 8) return makeMecha(kind, color);
+  if (kind >= 4) return makeXian(kind, color);
   const g = new THREE.Group(), inner = new THREE.Group(); inner.position.y = .1; g.add(inner);
   const body = toon(BASECOL[kind], { roughness: .45, metalness: kind === 2 ? .45 : 0 });
   const belly = toon(BELLY[kind], { roughness: .6 }), dark = toon(0x1b1630, { roughness: .3 }), white = toon(0xffffff, { roughness: .3 }), pink = toon(0xff8fb0, { roughness: .6 });
@@ -1071,6 +1098,452 @@ function makeToken(kind, color) {
   }
   g.userData = { color, baseY: .1, inner, body, baseCol: BASECOL[kind], eyes, kind, hat: null, armL: arms[0], armR: arms[1], tail, earL, earR, wingL, wingR, bulb };
   g.scale.setScalar(.82);
+  return g;
+}
+/* =====================================================================
+   4 NHÂN VẬT TIÊN HIỆP (kind 4-7): Ngọc Liên · Hỏa Hồ Lô · Bạch Vân · Kiếm Tiên Tử Vân
+   ===================================================================== */
+const XIAN = [
+  { robe: 0x9fe6c8, robe2: 0xffffff, trim: 0xe3c35a, belt: 0xd2b46a, hair: 0x1c1622, hair2: 0x1c1622, iris: 0x2b2026, boot: 0xcfeede, h: .15 },
+  { robe: 0x1d1822, robe2: 0xb5272f, trim: 0xe0b447, belt: 0x5a3340, hair: 0x6b2a24, hair2: 0xc43a2f, iris: 0xb8402e, boot: 0x3a2622, h: .16 },
+  { robe: 0xfbf8ee, robe2: 0xfffdf6, trim: 0xd9b45a, belt: 0x8a6a3a, hair: 0xe9e9f3, hair2: 0xffffff, iris: 0xe3a321, boot: 0xf4f0e4, h: .3 },
+  { robe: 0x3d3180, robe2: 0x7b5fd0, trim: 0xd9ae45, belt: 0x6b4a2a, hair: 0x15121c, hair2: 0xdfe3ee, iris: 0x2b2a33, boot: 0x1c1b28, h: .17 }
+];
+const XG = {}, _xUp = V3(0, 1, 0), _xw = V3();
+function xGlow(color, size, op = .8) {
+  const map = XG[color] || (XG[color] = canvasTex(128, 128, x => {
+    const r = color >> 16 & 255, gg = color >> 8 & 255, b = color & 255, gr = x.createRadialGradient(64, 64, 2, 64, 64, 62);
+    gr.addColorStop(0, `rgba(${r},${gg},${b},.95)`); gr.addColorStop(.45, `rgba(${r},${gg},${b},.35)`); gr.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+  }));
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: op })); sp.scale.set(size, size, 1); return sp;
+}
+function xRibbon(w, len, color, op = .55) {
+  const geo = new THREE.PlaneGeometry(w, len, 1, 10); geo.translate(0, -len / 2, 0);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: op < 1, opacity: op, side: THREE.DoubleSide, depthWrite: op >= 1 }));
+  m.userData.base = geo.attributes.position.array.slice(); m.userData.len = len; return m;
+}
+function xWave(m, t, amp, sp, ph = 0) {
+  const pos = m.geometry.attributes.position, b = m.userData.base, len = m.userData.len;
+  for (let i = 0; i < pos.count; i++) { const k = -b[i * 3 + 1] / len; pos.array[i * 3] = b[i * 3] + Math.sin(t * sp * .8 + k * 3 + ph + 1) * amp * .6 * k; pos.array[i * 3 + 2] = b[i * 3 + 2] + Math.sin(t * sp + k * 4 + ph) * amp * k; }
+  pos.needsUpdate = true;
+}
+function makeXian(kind, color) {
+  const c = XIAN[kind - 4], g = new THREE.Group(), inner = new THREE.Group(); inner.position.y = .1; g.add(inner);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(.5, .56, .1, 30), new THREE.MeshStandardMaterial({ color: lin(color), emissive: lin(color), emissiveIntensity: .5, roughness: .35 }));
+  disc.position.y = .05; disc.castShadow = true; g.add(disc);
+  const SP = (r, w = 18, h = 12) => new THREE.SphereGeometry(r, w, h);
+  const add = (geo, mat, x, y, z, parent = inner, sc, cast = false) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (sc) m.scale.set(sc[0], sc[1], sc[2]); m.castShadow = cast; parent.add(m); return m; };
+  const skin = toon(0xffe0c6, { roughness: .75 }), dark = toon(0x1b1630, { roughness: .3 }), white = toon(0xffffff, { roughness: .3 }), blush = toon(0xff9aa8, { roughness: .9 });
+  const robe = toon(c.robe, { roughness: .55 }), robe2 = toon(c.robe2, { roughness: .6 }), sleeveM = toon(c.robe, { roughness: .55, side: THREE.DoubleSide });
+  const goldM = toon(c.trim, { roughness: .28, metalness: .75, emissive: lin(0x3a2a00), emissiveIntensity: .5 });
+  const hairM = toon(c.hair, { roughness: .35, metalness: .15 }), hair2M = toon(c.hair2, { roughness: .35, metalness: .15 }), bootM = toon(c.boot, { roughness: .5 });
+  const jadeM = toon(0x59c9a0, { roughness: .3, metalness: .1, emissive: lin(0x167a5a), emissiveIntensity: .45 });
+  const baseG = new THREE.Group(); inner.add(baseG);
+  const B = new THREE.Group(); B.position.y = c.h; inner.add(B);
+  const wp = V3(), em = (obj, rate, o, dt, off = 0) => {
+    const n = rate * dt, cnt = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); if (!cnt) return;
+    obj.getWorldPosition(wp); wp.y += off; o.n = cnt; (g.userData.fxo || fx).emit(wp, o);
+  };
+  const spike = (parent, mat, base, dir, len, rad, seg = 6) => { const m = add(new THREE.ConeGeometry(rad, len, seg), mat, 0, 0, 0, parent); const d = dir.clone().normalize(); m.quaternion.setFromUnitVectors(_xUp, d); m.position.copy(base).addScaledVector(d, len / 2); return m; };
+  const strands = [];
+  const strand = (parent, mat, base, dir, len, rad, amp = .12, sp = 2) => { const p = new THREE.Group(); p.position.copy(base); parent.add(p); spike(p, mat, V3(0, 0, 0), dir, len, rad); strands.push({ p, ph: Math.random() * 6, amp, sp }); return p; };
+  const mkArm = (s, L, wr) => {
+    const a = new THREE.Group(); a.position.set(s * .33, .9, 0); a.userData.L = L; B.add(a);
+    const geo = new THREE.ConeGeometry(wr, L, 14, 1, true); geo.translate(0, -L / 2, 0);
+    const sl = new THREE.Mesh(geo, sleeveM); sl.castShadow = true; a.add(sl);
+    const cuff = add(new THREE.TorusGeometry(wr, .02, 6, 20), goldM, 0, -L, 0, a); cuff.rotation.x = Math.PI / 2;
+    add(SP(.075), skin, 0, -L - .02, 0, a);
+    add(SP(.15), robe, s * -.03, .02, 0, a, [1, .7, 1]);
+    return a;
+  };
+  const hold = (arm, prop, dir, off) => {
+    const qi = arm.quaternion.clone().invert(), qd = new THREE.Quaternion().setFromUnitVectors(_xUp, dir.clone().normalize());
+    prop.quaternion.copy(qi.multiply(qd)); prop.position.set(0, -arm.userData.L - .02, 0).add(off.clone().applyQuaternion(arm.quaternion.clone().invert())); arm.add(prop);
+  };
+  /* ---------- đế ---------- */
+  const baseAnim = [];
+  if (kind === 4) {
+    add(new THREE.CylinderGeometry(.5, .56, .14, 28), jadeM, 0, .07, 0, baseG);
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, p = add(SP(.12), jadeM, Math.sin(a) * .53, .08, Math.cos(a) * .53, baseG, [.55, .5, 1.5]); p.rotation.y = a; }
+    const rg = add(new THREE.TorusGeometry(.45, .016, 8, 40), goldM, 0, .145, 0, baseG); rg.rotation.x = Math.PI / 2;
+  } else if (kind === 5) {
+    const st = toon(0x8c8079, { roughness: .95 }); add(new THREE.CylinderGeometry(.54, .58, .16, 12), st, 0, .08, 0, baseG);
+    const rg = add(new THREE.TorusGeometry(.42, .022, 6, 30), toon(0x4f4540, { roughness: .9 }), 0, .165, 0, baseG); rg.rotation.x = Math.PI / 2;
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; add(new THREE.BoxGeometry(.07, .02, .07), toon(0x4f4540), Math.sin(a) * .3, .165, Math.cos(a) * .3, baseG).rotation.y = a; }
+  } else if (kind === 6) {
+    const cl = toon(0xf4fbff, { roughness: .9, emissive: lin(0x8ac8e8), emissiveIntensity: .2 });
+    [[0, .12, 0, .34], [.32, .1, .1, .24], [-.3, .1, .14, .25], [.1, .08, .34, .22], [-.12, .1, -.32, .26], [.3, .08, -.22, .22], [0, .22, 0, .26]].forEach(p => baseAnim.push(add(SP(p[3], 16, 12), cl, p[0], p[1], p[2], baseG, [1, .72, 1])));
+    const curve = new THREE.CatmullRomCurve3([V3(.3, .1, -.1), V3(.6, .12, -.35), V3(.92, .2, -.4), V3(1.06, .32, -.18), V3(.96, .44, .02), V3(.8, .4, .06)]);
+    add(new THREE.TubeGeometry(curve, 28, .06, 8), new THREE.MeshStandardMaterial({ color: 0xeaf8ff, emissive: 0x7cc7e0, emissiveIntensity: .3, transparent: true, opacity: .85 }), 0, 0, 0, baseG);
+  } else {
+    add(new THREE.CylinderGeometry(.42, .46, .16, 7), toon(0x6b6672, { roughness: .95 }), 0, .08, 0, baseG);
+    const cr = new THREE.Group(); baseG.add(cr); baseAnim.push(cr);
+    const cl = toon(0xeaf6f8, { roughness: .9, emissive: lin(0x6fd6d0), emissiveIntensity: .22 });
+    for (let i = 0; i < 9; i++) { const a = i / 9 * TAU; add(SP(.2, 14, 10), cl, Math.sin(a) * .52, .09, Math.cos(a) * .52, cr, [1, .6, 1]); }
+    for (let k = 0; k < 3; k++) { const a = k * 2.1, pts = []; for (let j = 0; j < 9; j++) { const q = j / 8; pts.push(V3(Math.sin(a + q * 2) * (.5 + q * .3), .08 + q * .25, Math.cos(a + q * 2) * (.5 + q * .3))); } add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, .04, 6), new THREE.MeshStandardMaterial({ color: 0xeaf8ff, emissive: 0x6fd6d0, emissiveIntensity: .35, transparent: true, opacity: .8 }), 0, 0, 0, cr); }
+  }
+  /* ---------- thân: áo choàng, váy, thắt lưng ---------- */
+  const prof = [[0, 0], [.46, .01], [.5, .13], [.44, .45], [.34, .75], [.3, .92], [0, .96]].map(p => new THREE.Vector2(p[0], p[1]));
+  outlined(add(new THREE.LatheGeometry(prof, 28), robe, 0, 0, 0, B, null, true));
+  add(new THREE.CylinderGeometry(.36, .57, .86, 20, 1, true, -Math.PI * .2, Math.PI * .4), robe2, 0, .46, 0, B);
+  const hem = add(new THREE.TorusGeometry(.5, .022, 8, 40), goldM, 0, .05, 0, B); hem.rotation.x = Math.PI / 2;
+  add(new THREE.CylinderGeometry(.325, .34, .11, 24), toon(c.belt, { roughness: .5 }), 0, .84, 0, B);
+  add(new THREE.BoxGeometry(.14, .12, .05), goldM, 0, .84, .34, B);
+  [-1, 1].forEach(s => { const cl = add(new THREE.BoxGeometry(.05, .3, .03), kind === 5 ? robe2 : white, s * .07, .98, .29, B); cl.rotation.z = s * .45; });
+  [-1, 1].forEach(s => add(SP(.14), robe, s * .3, .92, 0, B, [1.1, .8, 1.1]));
+  [-1, 1].forEach(s => add(SP(.14), bootM, s * .16, .08, .44, B, [1, .7, 1.4]));
+  if (kind !== 4) [-1, 1].forEach(s => add(SP(.15), goldM, s * .32, .99, 0, B, [1.25, .55, 1.05]));
+  /* ---------- đầu ---------- */
+  const face = new THREE.Group(); face.position.set(0, 1.38, 0); B.add(face);
+  outlined(add(SP(.5, 28, 20), skin, 0, 0, 0, face, [1, .92, .97], true));
+  const eyes = new THREE.Group(); eyes.position.set(0, -.04, .43); face.add(eyes);
+  [-1, 1].forEach(s => {
+    add(SP(.115), toon(c.iris, { roughness: .25 }), s * .19, 0, 0, eyes, [1, 1.3, .42]);
+    add(SP(.068), dark, s * .19, 0, .03, eyes, [1, 1.3, .4]);
+    add(SP(.04, 10, 8), white, s * .19 + .035, .06, .06, eyes); add(SP(.02, 8, 6), white, s * .19 - .03, -.05, .06, eyes);
+    const ls = add(new THREE.BoxGeometry(.15, .022, .03), dark, s * .21, .14, .03, eyes); ls.rotation.z = -s * .2;
+    const br = add(new THREE.BoxGeometry(.13, .028, .02), kind === 5 ? dark : hairM, s * .19, .16, .46, face); br.rotation.z = kind === 5 ? s * .42 : -s * .08;
+    add(SP(.07), blush, s * .3, -.15, .4, face, [1, .6, .3]);
+  });
+  add(SP(.026, 8, 6), toon(0xf0c4a8), 0, -.12, .48, face);
+  if (kind === 5) add(new THREE.BoxGeometry(.11, .02, .02), dark, 0, -.23, .46, face);
+  else { const mo = add(new THREE.TorusGeometry(.06, .013, 6, 14, Math.PI), dark, 0, -.2, .46, face); mo.rotation.z = Math.PI; }
+  const cap = add(new THREE.SphereGeometry(.535, 26, 18, 0, TAU, 0, Math.PI * .52), hairM, 0, .02, -.03, face, [1, .97, 1.02], true); cap.rotation.x = -.5;
+  /* ---------- tóc + phụ kiện đầu theo từng nhân vật ---------- */
+  let hairBack = null, ponytail = null;
+  const ribbons = [], pend = [];
+  const P = {};
+  if (kind === 4) {
+    [-.3, -.15, 0, .15, .3].forEach(x => spike(face, hairM, V3(x, .3, .42 - Math.abs(x) * .4), V3(x * 1.5, -1, .2), .3, .1, 7));
+    [-1, 1].forEach(s => strand(face, hairM, V3(s * .47, 0, .05), V3(s * .15, -1, -.05), .85, .13, .05, 1.6));
+    hairBack = new THREE.Group(); hairBack.position.set(0, 1.3, -.3); B.add(hairBack);
+    add(SP(.46), hairM, 0, -.1, 0, hairBack, [1, 1.2, .75]);
+    strand(hairBack, hairM, V3(0, -.2, -.05), V3(0, -1, -.1), 1.25, .3, .06, 1.4);
+    [-1, 1].forEach(s => strand(hairBack, hairM, V3(s * .25, -.2, 0), V3(s * .15, -1, -.05), 1.1, .22, .07, 1.7));
+    add(SP(.2), hairM, 0, .58, -.12, face);
+    const pin = add(new THREE.CylinderGeometry(.016, .016, .8, 8), jadeM, 0, .58, -.1, face); pin.rotation.z = Math.PI / 2;
+    [-1, 1].forEach(s => { const cu = add(new THREE.TorusGeometry(.05, .014, 6, 12, Math.PI * 1.5), jadeM, s * .42, .58, -.1, face); cu.rotation.z = s * 1.2; });
+    add(SP(.05), jadeM, 0, .58, .1, face);
+    const r0 = xRibbon(.14, .9, 0xcdf3e6, .6); r0.position.set(.12, .52, -.12); face.add(r0); ribbons.push([r0, .3, 2.6]);
+    [[.3, .92, -.1, .22, 1.1], [-.36, .8, .12, .2, 1], [0, .62, -.42, .26, 1.3]].forEach(r => { const m = xRibbon(r[3], r[4], 0xbff3dc, .5); m.position.set(r[0], r[1], r[2]); B.add(m); ribbons.push([m, .3, 2.2]); });
+    /* hoa sen vàng */
+    const arms = [-1, 1].map(s => { const a = mkArm(s, .55, .2); a.rotation.set(-1.1, 0, -s * .5); return a; });
+    const L = new THREE.Group(); L.position.set(0, .78, .5); B.add(L);
+    const petalM = new THREE.MeshStandardMaterial({ color: 0xffd86a, emissive: 0xffb62e, emissiveIntensity: .9, transparent: true, opacity: .93, roughness: .4 });
+    for (let i = 0; i < 8; i++) { const pt = new THREE.Group(); pt.rotation.y = i / 8 * TAU; L.add(pt); const p = add(SP(.1), petalM, 0, .1, .11, pt, [.55, 1.3, .3]); p.rotation.x = .55; }
+    for (let i = 0; i < 6; i++) { const pt = new THREE.Group(); pt.rotation.y = i / 6 * TAU + .3; L.add(pt); const p = add(SP(.08), petalM, 0, .13, .06, pt, [.5, 1.3, .3]); p.rotation.x = .15; }
+    add(SP(.055), toon(0xfff2a0, { emissive: lin(0xffe070), emissiveIntensity: 1.2 }), 0, .12, 0, L);
+    const lg = xGlow(0xffd24a, 1.5, .6); lg.position.y = .15; L.add(lg);
+    const pd = new THREE.Group(); pd.position.set(0, .8, .36); B.add(pd); pend.push(pd);
+    const rj = add(new THREE.TorusGeometry(.05, .018, 8, 16), jadeM, 0, -.12, 0, pd);
+    add(new THREE.ConeGeometry(.035, .24, 6), goldM, 0, -.3, 0, pd).rotation.x = Math.PI; add(SP(.035, 8, 6), goldM, 0, -.17, 0, pd);
+    P.L = L; P.lg = lg;
+  } else if (kind === 5) {
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * TAU, fr = Math.cos(a), m = i % 3 === 0 ? hair2M : hairM;
+      if (fr > .35) spike(face, m, V3(Math.sin(a) * .3, .32, .42 * fr), V3(Math.sin(a) * 1.2, -1, .3), .3 + (i % 2) * .08, .1);
+      else spike(face, m, V3(Math.sin(a) * .36, .28 + (i % 3) * .04, fr * .36), V3(Math.sin(a) * .8, 1, fr * .8), .42 + (i % 3) * .08, .12);
+    }
+    [-1, 1].forEach(s => strand(face, hairM, V3(s * .5, -.02, -.02), V3(s * .2, -1, -.1), .6, .12, .08, 2.2));
+    [-1, 1].forEach(s => strand(face, hair2M, V3(s * .48, .1, .15), V3(s * .3, -1, .1), .42, .08, .08, 2.4));
+    ponytail = new THREE.Group(); ponytail.position.set(0, .5, -.3); face.add(ponytail);
+    [[0, .5, -1, .75, .15], [.5, .4, -1, .6, .13], [-.5, .4, -1, .62, .13], [0, -.15, -1, .7, .14], [.3, .9, -.6, .5, .12], [-.35, -.5, -1, .55, .11]].forEach((d, i) => strand(ponytail, i % 2 ? hair2M : hairM, V3(0, 0, 0), V3(d[0], d[1], d[2]), d[3], d[4], .16, 2.6));
+    const band = add(new THREE.TorusGeometry(.1, .028, 8, 16), goldM, 0, 0, 0, ponytail); band.rotation.y = Math.PI / 2;
+    add(new THREE.OctahedronGeometry(.05), goldM, -.5, -.2, .08, face, [1, 1.7, 1]);
+    /* tay phải nâng hồ lô lửa, tay trái nắm đấm */
+    const aG = mkArm(-1, .55, .2); aG.rotation.set(-1.2, 0, -.5);
+    const aF = mkArm(1, .55, .17); aF.rotation.set(-.2, 0, .25);
+    [aG, aF].forEach(a => { const w = add(new THREE.CylinderGeometry(.085, .085, .1, 12), toon(0x2a2024), 0, -.46, 0, a); add(new THREE.TorusGeometry(.088, .014, 6, 16), goldM, 0, -.4, 0, a).rotation.x = Math.PI / 2; });
+    const G = new THREE.Group(); const gm = toon(0xa03a28, { roughness: .35, emissive: lin(0x601808), emissiveIntensity: .55 });
+    add(SP(.17), gm, 0, 0, 0, G); add(SP(.11), gm, 0, .2, 0, G); add(new THREE.CylinderGeometry(.04, .05, .08, 8), toon(0x6b2418), 0, .31, 0, G);
+    add(new THREE.TorusGeometry(.13, .012, 6, 20), goldM, 0, .1, 0, G).rotation.x = Math.PI / 2;
+    const fl = new THREE.Group(); fl.position.y = .3; G.add(fl); const flames = [];
+    for (let i = 0; i < 7; i++) { const a = i / 7 * TAU, m = new THREE.Mesh(new THREE.ConeGeometry(.08, .34, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff9a2a : 0xffd24a, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false })); m.position.set(Math.sin(a) * .07, .12, Math.cos(a) * .07); m.rotation.set(Math.cos(a) * .3, 0, -Math.sin(a) * .3); fl.add(m); flames.push(m); }
+    const gg = xGlow(0xff6a1a, 1.5, .75); gg.position.y = .25; G.add(gg);
+    hold(aG, G, V3(0, 1, 0), V3(0, .22, .05));
+    add(new THREE.BoxGeometry(.1, .2, .02), goldM, .17, .58, .44, B).rotation.z = .1;
+    const bolts = []; for (let i = 0; i < 3; i++) { const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 9 }, () => V3())); const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xcfa3ff, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false })); l.frustumCulled = false; B.add(l); bolts.push(l); }
+    [[.34, 1, -.2], [-.34, .8, -.3]].forEach((r, i) => { const m = xRibbon(.3, .75, 0xb5272f, 1); m.position.set(r[0], r[1], r[2]); B.add(m); ribbons.push([m, .3, 3]); });
+    P.G = G; P.fl = fl; P.flames = flames; P.gg = gg; P.bolts = bolts; P.arms = [aG, aF];
+  } else if (kind === 6) {
+    [-.3, -.18, -.05, .08, .2, .32].forEach((x, i) => spike(face, hairM, V3(x, .3, .42 - Math.abs(x) * .35), V3(x * 1.8 + (i % 2 ? .2 : -.2), -1, .25), .34, .1, 7));
+    [-1, 1].forEach(s => strand(face, hairM, V3(s * .47, 0, .08), V3(s * .12, -1, 0), .95, .12, .06, 1.7));
+    hairBack = new THREE.Group(); hairBack.position.set(0, 1.3, -.3); B.add(hairBack);
+    add(SP(.46), hairM, 0, -.1, 0, hairBack, [1, 1.2, .75]);
+    strand(hairBack, hairM, V3(0, -.2, -.05), V3(0, -1, -.15), 1.3, .3, .07, 1.5);
+    [-1, 1].forEach(s => strand(hairBack, hair2M, V3(s * .26, -.2, 0), V3(s * .25, -1, -.1), 1.15, .22, .08, 1.9));
+    add(SP(.17), hairM, 0, .58, -.1, face);
+    add(new THREE.CylinderGeometry(.1, .14, .1, 8), goldM, 0, .66, -.1, face);
+    add(new THREE.OctahedronGeometry(.06), toon(0x2fd0a0, { emissive: lin(0x1fb088), emissiveIntensity: .9 }), 0, .7, .0, face, [1, 1.4, 1]);
+    const bar = add(new THREE.CylinderGeometry(.014, .014, .75, 8), goldM, 0, .6, -.1, face); bar.rotation.z = Math.PI / 2;
+    [-1, 1].forEach(s => add(new THREE.OctahedronGeometry(.04), goldM, s * .38, .6, -.1, face));
+    const r0 = xRibbon(.12, .85, 0xfff0c0, .8); r0.position.set(.16, .56, -.14); face.add(r0); ribbons.push([r0, .3, 2.4]);
+    add(new THREE.ConeGeometry(.035, .2, 6), toon(0x3fb7a0), -.5, -.32, .05, face).rotation.x = Math.PI; add(SP(.03, 8, 6), toon(0x3fb7a0), -.5, -.2, .05, face);
+    const aF = mkArm(-1, .55, .21); aF.rotation.set(-2.0, 0, -.6);
+    const aH = mkArm(1, .55, .21); aH.rotation.set(-.3, 0, .5);
+    const F = new THREE.Group(), fm = new THREE.MeshStandardMaterial({ color: 0xfaf0d2, side: THREE.DoubleSide, roughness: .6, emissive: 0x6a5a30, emissiveIntensity: .15 });
+    const fa = Math.PI * .75, f0 = Math.PI / 2 - fa / 2;
+    add(new THREE.RingGeometry(.05, .56, 26, 1, f0, fa), fm, 0, 0, 0, F);
+    add(new THREE.RingGeometry(.52, .58, 26, 1, f0, fa), goldM, 0, 0, .004, F);
+    for (let i = 0; i <= 8; i++) { const an = f0 + fa * i / 8, r = add(new THREE.BoxGeometry(.012, .5, .01), toon(0x7a5a3a), Math.cos(an) * .28, Math.sin(an) * .28, .006, F); r.rotation.z = an - Math.PI / 2; }
+    add(new THREE.CylinderGeometry(.022, .022, .2, 8), toon(0x7a5a3a), 0, -.1, 0, F);
+    const ft = new THREE.Group(); ft.position.set(.05, -.2, 0); F.add(ft); pend.push(ft); add(new THREE.TorusGeometry(.035, .01, 6, 12), jadeM, 0, 0, 0, ft); add(new THREE.ConeGeometry(.035, .24, 6), toon(0x3fb7a0), 0, -.18, 0, ft).rotation.x = Math.PI;
+    hold(aF, F, V3(0, .9, .45), V3(0, .08, .02));
+    [-1, 1].forEach(s => { const t = new THREE.Group(); t.position.set(s * .3, .78, .3); B.add(t); pend.push(t); add(new THREE.TorusGeometry(.035, .01, 6, 12), jadeM, 0, 0, 0, t); add(new THREE.ConeGeometry(.04, .24, 6), toon(0x3fb7a0), 0, -.18, 0, t).rotation.x = Math.PI; add(SP(.03, 8, 6), goldM, 0, -.04, 0, t); });
+    const rb = xRibbon(.2, .9, 0xf0e2b0, .9); rb.position.set(.55, .8, -.1); B.add(rb); ribbons.push([rb, .3, 2.4]);
+    P.F = F; P.arms = [aF, aH];
+  } else {
+    [-.3, -.18, -.05, .08, .2, .32].forEach((x, i) => spike(face, i === 1 || i === 2 ? hair2M : hairM, V3(x, .3, .42 - Math.abs(x) * .35), V3(x * 1.6 - .3, -1, .3), i === 1 || i === 2 ? .42 : .3, .09, 6));
+    ponytail = new THREE.Group(); ponytail.position.set(0, .52, -.25); face.add(ponytail);
+    [[0, .5, -1, 1, .16, 0], [.6, .3, -1, .9, .13, 1], [-.6, .3, -1, .9, .13, 1], [.2, -.2, -1, 1, .14, 0], [-.3, .9, -.8, .8, .12, 1], [0, -.5, -1, .85, .12, 0], [.8, 0, -.8, .75, .1, 1]].forEach((d, i) => strand(ponytail, d[5] ? hair2M : hairM, V3(0, 0, 0), V3(d[0], d[1], d[2]), d[3], d[4], .22, 2.8));
+    [-1, 1].forEach(s => strand(face, s < 0 ? hair2M : hairM, V3(s * .5, .02, .0), V3(s * .1, -.7, -1), .7, .1, .18, 2.6));
+    add(new THREE.CylinderGeometry(.08, .12, .12, 6), goldM, 0, .6, -.06, face);
+    add(new THREE.OctahedronGeometry(.065), toon(0x2fd0a0, { emissive: lin(0x1fb088), emissiveIntensity: .9 }), 0, .7, -.04, face, [1, 1.5, 1]);
+    const aS = mkArm(-1, .55, .21); aS.rotation.set(-.6, 0, -.7);
+    const aO = mkArm(1, .55, .21); aO.rotation.set(-.8, 0, .9);
+    const Sw = new THREE.Group();
+    const bladeM = new THREE.MeshStandardMaterial({ color: 0xe4f8ff, emissive: 0x35e0d0, emissiveIntensity: .75, metalness: .6, roughness: .25 });
+    add(new THREE.BoxGeometry(.1, 1.1, .025), bladeM, 0, .74, 0, Sw);
+    add(new THREE.ConeGeometry(.07, .22, 4), bladeM, 0, 1.4, 0, Sw).rotation.y = Math.PI / 4;
+    add(new THREE.BoxGeometry(.03, 1.1, .03), new THREE.MeshBasicMaterial({ color: 0xaaffff }), 0, .74, 0, Sw);
+    add(new THREE.BoxGeometry(.34, .06, .08), goldM, 0, .18, 0, Sw);
+    [-1, 1].forEach(s => add(SP(.04, 8, 6), goldM, s * .17, .18, 0, Sw));
+    add(new THREE.OctahedronGeometry(.045), toon(0x2fd0a0, { emissive: lin(0x1fb088), emissiveIntensity: 1 }), 0, .18, .05, Sw);
+    add(new THREE.CylinderGeometry(.03, .03, .32, 8), toon(0x2a2030), 0, -.02, 0, Sw); add(SP(.05, 8, 6), goldM, 0, -.2, 0, Sw);
+    const sg = xGlow(0x35e0d0, 2, .5); sg.position.y = .75; Sw.add(sg);
+    hold(aS, Sw, V3(-1, .3, .5), V3(0, 0, 0));
+    const O = new THREE.Group();
+    add(SP(.15, 20, 14), new THREE.MeshStandardMaterial({ color: 0x4dff9a, emissive: 0x2dff80, emissiveIntensity: 1.5, transparent: true, opacity: .92 }), 0, 0, 0, O);
+    add(SP(.2, 20, 14), new THREE.MeshStandardMaterial({ color: 0x9dffd0, emissive: 0x35e0a0, emissiveIntensity: .5, transparent: true, opacity: .3, depthWrite: false }), 0, 0, 0, O);
+    const oring = add(new THREE.TorusGeometry(.27, .012, 6, 28), new THREE.MeshBasicMaterial({ color: 0xaaffd8 }), 0, 0, 0, O);
+    const minis = [0, 1, 2].map(i => add(SP(.028, 8, 6), new THREE.MeshBasicMaterial({ color: 0xd6fff0 }), 0, 0, 0, O));
+    const og = xGlow(0x39ff9a, 1.2, .8); O.add(og);
+    hold(aO, O, V3(0, 1, 0), V3(.03, .24, .06));
+    P.Sw = Sw; P.sg = sg; P.O = O; P.oring = oring; P.minis = minis; P.og = og; P.arms = [aS, aO];
+  }
+  /* ---------- animation ---------- */
+  let lastBolt = 0;
+  const u = { color, baseY: .1, inner, body: robe, baseCol: c.robe, eyes, kind, hat: null, armL: null, armR: null, tail: null, earL: null, earR: null, wingL: null, wingR: null, bulb: null, baseG, B };
+  u.anim = (t, active, ph, dt) => {
+    const k = active ? 1.7 : 1, riding = !!u.veh;
+    B.position.y = (riding ? .02 : c.h) + Math.sin(t * 2 + ph) * (kind >= 6 && !riding ? .045 : .012);
+    face.rotation.z = Math.sin(t * 1.3 + ph) * .04; face.rotation.x = Math.sin(t * 1.7 + ph) * .02;
+    if (baseG.visible !== !riding) baseG.visible = !riding;
+    strands.forEach(s => { s.p.rotation.z = Math.sin(t * s.sp + s.ph) * s.amp * k; s.p.rotation.x = Math.cos(t * s.sp * .8 + s.ph) * s.amp * .6 * k; });
+    ribbons.forEach(r => xWave(r[0], t, r[1] * k, r[2], ph));
+    pend.forEach((p, i) => { p.rotation.z = Math.sin(t * 2.2 + i + ph) * .25; p.rotation.x = Math.sin(t * 1.7 + i * 2 + ph) * .15; });
+    if (hairBack) { hairBack.rotation.x = Math.sin(t * 1.6 + ph) * .05; hairBack.rotation.z = Math.sin(t * 1.2 + ph) * .04; }
+    if (kind === 4) {
+      P.L.rotation.y = t * .8; P.L.position.y = .78 + Math.sin(t * 2.4 + ph) * .04; P.L.scale.setScalar(1 + Math.sin(t * 3) * .03 * k);
+      P.lg.material.opacity = .5 + Math.sin(t * 3 + ph) * .2 * k;
+      em(P.L, 12 * k, { shape: 1, colors: [[1, .85, .3], [1, 1, .7], [1, .7, .2]], life: 1.6, size: .3, vy: .9, spread: .3, jit: .12, grav: -.2 }, dt, .1);
+      em(B, 5 * k, { shape: 1, colors: [[.7, 1, .85], [1, 1, 1]], life: 2, size: .22, vy: .5, spread: .8, jit: .5, grav: -.1 }, dt, .5);
+      if (active) em(baseG, 8, { shape: 1, colors: [[1, .9, .4]], life: 1.2, size: .3, vy: 1.2, spread: .5, jit: .45 }, dt, .3);
+    } else if (kind === 5) {
+      P.flames.forEach((f, i) => { f.scale.set(1 + Math.sin(t * 11 + i) * .2, .75 + Math.abs(Math.sin(t * 13 + i * 2)) * .6, 1); f.rotation.z = -Math.sin(i / 7 * TAU) * .3 + Math.sin(t * 9 + i) * .15; });
+      P.gg.material.opacity = .6 + Math.sin(t * 12) * .2 * k;
+      em(P.fl, 40 * k, { shape: 1, colors: [[1, .55, .12], [1, .3, .1], [1, .85, .3]], life: .75, size: .4, vy: 1.5, spread: .35, grav: -.5, jit: .09 }, dt, .12);
+      em(P.fl, 10 * k, { shape: 0, colors: [[.25, .1, .1], [.4, .2, .15]], life: 1.1, size: .5, vy: 1, spread: .3, jit: .1 }, dt, .4);
+      P.arms[1].rotation.x = -.2 + Math.sin(t * 2.4 + ph) * .05;
+      lastBolt -= dt;
+      if (lastBolt <= 0) {
+        lastBolt = .05 + Math.random() * .08;
+        P.bolts.forEach(bo => {
+          const a = Math.random() * TAU, rr = .55 + Math.random() * .35, pos = bo.geometry.attributes.position; let x = Math.sin(a) * rr, y = 1.7 + Math.random() * .5, z = Math.cos(a) * rr;
+          for (let i = 0; i < 9; i++) { pos.setXYZ(i, x, y, z); x += (Math.random() - .5) * .22; z += (Math.random() - .5) * .22; y -= .2 + Math.random() * .05; if (i % 3 === 1 && (Math.random() < .6 || active)) { const w = B.localToWorld(V3(x, y, z)); (u.fxo || fx).emit(w, { n: 1, shape: 1, colors: [[.8, .6, 1], [1, .6, .9], [1, 1, 1]], life: .3, size: .3, spread: .1 }); } }
+          pos.needsUpdate = true; bo.visible = Math.random() < .85 || active;
+        });
+      }
+    } else if (kind === 6) {
+      P.F.rotation.z = Math.sin(t * 3 + ph) * .12; P.F.scale.x = .92 + Math.sin(t * 2.2 + ph) * .08; P.F.rotation.y = Math.sin(t * 1.7) * .12;
+      baseAnim.forEach((m, i) => { m.position.y = .1 + Math.sin(t * 1.5 + i) * .015; });
+      baseG.rotation.y = Math.sin(t * .7) * .1;
+      em(baseG, 6 * k, { shape: 0, colors: [[1, 1, 1], [.85, .95, 1]], life: 1.6, size: .5, vy: .3, spread: .5, jit: .45, grav: -.05 }, dt, .1);
+      em(B, 9 * k, { shape: 1, colors: [[.6, 1, .9], [1, .95, .7], [1, 1, 1]], life: 1.8, size: .24, vy: .7, spread: .9, jit: .6, grav: -.15 }, dt, .6);
+    } else {
+      P.Sw.rotation.x = Math.sin(t * 2 + ph) * .05; P.sg.material.opacity = .45 + Math.sin(t * 4 + ph) * .15 * k;
+      baseAnim[0].rotation.y = t * .3;
+      P.oring.rotation.x = t * 1.8; P.oring.rotation.z = t * 1.1; P.og.material.opacity = .65 + Math.sin(t * 3.5) * .2 * k;
+      P.minis.forEach((m, i) => { const a = t * 3 + i * 2.1; m.position.set(Math.cos(a) * .27, Math.sin(t * 2 + i) * .1, Math.sin(a) * .27); });
+      P.arms[1].rotation.x = -.8 + Math.sin(t * 2.2 + ph) * .04;
+      P.Sw.getWorldPosition(wp); const tip = P.Sw.localToWorld(V3(0, 1.3, 0)); if (Math.random() < 30 * k * dt) (u.fxo || fx).emit(tip, { n: 1, shape: 1, colors: [[.3, 1, .9], [1, 1, 1]], life: .8, size: .3, spread: .4, vy: .3, jit: .05 });
+      em(P.O, 14 * k, { shape: 1, colors: [[.3, 1, .6], [.8, 1, .9]], life: 1.1, size: .24, vy: .8, spread: .35, jit: .1, grav: -.2 }, dt);
+      em(baseG, 7 * k, { shape: 0, colors: [[.85, 1, 1], [.7, .95, .95]], life: 1.5, size: .45, vy: .3, spread: .5, jit: .45 }, dt, .1);
+    }
+  };
+  g.userData = u; g.scale.setScalar(kind >= 6 ? .62 : .7);
+  return g;
+}
+/* =====================================================================
+   4 ROBOT (kind 8-11): Optimus Prime · Megatron · Bumblebee · Gundam RX-78
+   ===================================================================== */
+const MECHA = [
+  { main: 0xc4282b, sec: 0x2a4fb8, gray: 0x8a8d94, acc: 0xf0b830, alt: 0xf0b830, eye: 0x7fe6ff },
+  { main: 0x7b7f8a, sec: 0x4a4d57, gray: 0x5a5e68, acc: 0x9a5fe0, alt: 0xb02a2a, eye: 0xff3a4a },
+  { main: 0xf0b81e, sec: 0x3a3d44, gray: 0x6b6f78, acc: 0x40e0ff, alt: 0x2b2d33, eye: 0x40e0ff },
+  { main: 0xf2f2f4, sec: 0x2d5bd0, gray: 0x555a66, acc: 0xf2c22d, alt: 0xc8283a, eye: 0xffe14a }
+];
+function mkArcs(parent, n, col, rad, y0, y1, sparkCols) {
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 9 }, () => V3()));
+    const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false })); l.frustumCulled = false; parent.add(l); lines.push(l);
+  }
+  let cd = 0;
+  return (dt, active, F) => {
+    cd -= dt; if (cd > 0) return; cd = .05 + Math.random() * .09;
+    lines.forEach(l => {
+      const a = Math.random() * TAU, rr = rad * (.6 + Math.random() * .6), pos = l.geometry.attributes.position; let x = Math.sin(a) * rr, y = y1 - Math.random() * (y1 - y0) * .3, z = Math.cos(a) * rr;
+      for (let i = 0; i < 9; i++) {
+        pos.setXYZ(i, x, y, z); x += (Math.random() - .5) * .22; z += (Math.random() - .5) * .22; y -= (y1 - y0) / 9 * (.7 + Math.random() * .6);
+        if (i % 3 === 1 && (Math.random() < .6 || active)) F.emit(parent.localToWorld(V3(x, y, z)), { n: 1, shape: 1, colors: sparkCols, life: .3, size: .28, spread: .1 });
+      }
+      pos.needsUpdate = true; l.visible = Math.random() < .85 || active;
+    });
+  };
+}
+function makeMecha(kind, color) {
+  const c = MECHA[kind - 8], g = new THREE.Group(), inner = new THREE.Group(); inner.position.y = .1; g.add(inner);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(.5, .56, .1, 30), new THREE.MeshStandardMaterial({ color: lin(color), emissive: lin(color), emissiveIntensity: .5, roughness: .35 }));
+  disc.position.y = .05; disc.castShadow = true; g.add(disc);
+  const M = (col, o = {}) => toon(col, Object.assign({ roughness: .38, metalness: .45 }, o));
+  const main = M(c.main), sec = M(c.sec), gray = M(c.gray, { roughness: .5 }), acc = M(c.acc, { emissive: lin(c.acc), emissiveIntensity: .35 }), alt = M(c.alt), dark = M(0x1a1c22, { roughness: .6 });
+  const glass = new THREE.MeshStandardMaterial({ color: kind === 10 ? 0x9fefff : 0x7fd8ff, emissive: 0x2a9ad0, emissiveIntensity: .6, metalness: .3, roughness: .1, transparent: true, opacity: .9 });
+  const eyeM = new THREE.MeshBasicMaterial({ color: c.eye });
+  const bx = (w, h, d, mat, x, y, z, p, cast = false) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = cast; p.add(m); return m; };
+  const cy = (rt, rb, h, mat, x, y, z, p, seg = 12) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.position.set(x, y, z); p.add(m); return m; };
+  const baseG = new THREE.Group(); inner.add(baseG);
+  const plate = toon(0x6e7178, { roughness: .6, metalness: .55 });
+  cy(.54, .58, .14, plate, 0, .07, 0, baseG, 24);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(.5, .025, 6, 40), toon(0x3a3c42, { roughness: .5, metalness: .6 })); rim.rotation.x = Math.PI / 2; rim.position.y = .14; baseG.add(rim);
+  for (let i = 0; i < 6; i++) { const a = i / 6 * TAU, s = bx(.5, .012, .02, toon(0x2a2c32), Math.sin(a) * .25, .145, Math.cos(a) * .25, baseG); s.rotation.y = a + Math.PI / 2; }
+  const B = new THREE.Group(); B.position.y = .14; inner.add(B);
+  const wp = V3(), em = (obj, rate, o, dt, off = 0) => { const n = rate * dt, cnt = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); if (!cnt) return; obj.getWorldPosition(wp); wp.y += off; o.n = cnt; (g.userData.fxo || fx).emit(wp, o); };
+  /* ---- chân ---- */
+  const legM = kind === 8 ? sec : kind === 9 ? sec : kind === 10 ? sec : main, footM = kind === 11 ? alt : kind === 8 ? sec : sec;
+  [-1, 1].forEach(s => {
+    bx(.32, .14, .46, footM, s * .22, .07, .06, B, true);
+    bx(.26, .5, .3, legM, s * .22, .42, -.02, B, true); bx(.22, .16, .2, kind === 8 ? gray : main, s * .22, .38, .15, B);
+    cy(.11, .11, .3, gray, s * .22, .7, .06, B).rotation.z = Math.PI / 2;
+    bx(.3, .46, .34, kind === 11 ? main : kind === 8 ? sec : main, s * .22, .98, 0, B, true);
+    if (kind === 8) { [[s * .4, 1.02, -.04], [s * .36, .46, -.2]].forEach(w => { const t = cy(.19, .19, .12, dark, w[0], w[1], w[2], B, 16); t.rotation.z = Math.PI / 2; cy(.1, .1, .14, gray, w[0], w[1], w[2], B, 12).rotation.z = Math.PI / 2; }); }
+    if (kind === 11) { bx(.26, .12, .06, alt, s * .22, .72, .16, B); }
+  });
+  bx(.7, .26, .38, kind === 11 ? alt : gray, 0, 1.28, 0, B, true);
+  if (kind === 11) { [-1, 1].forEach(s => bx(.3, .3, .06, main, s * .17, 1.12, .2, B)); bx(.1, .12, .06, acc, 0, 1.3, .2, B); }
+  bx(.44, .16, .3, dark, 0, 1.45, 0, B);
+  /* ---- thân ---- */
+  const T = new THREE.Group(); T.position.y = 1.76; B.add(T);
+  const torso = bx(.9, .64, .5, kind === 11 ? sec : kind === 10 ? main : kind === 9 ? main : main, 0, 0, 0, T, true); outlined(torso);
+  if (kind === 8) {
+    [-1, 1].forEach(s => { const w = bx(.32, .3, .05, glass, s * .21, .07, .27, T); w.rotation.x = -.18; bx(.36, .04, .06, gray, s * .21, .23, .27, T); });
+    bx(.34, .22, .06, gray, 0, -.2, .27, T); for (let i = 0; i < 4; i++) bx(.3, .018, .07, dark, 0, -.28 + i * .05, .27, T);
+    bx(.16, .08, .06, acc, -.3, -.18, .27, T); bx(.16, .08, .06, acc, .3, -.18, .27, T);
+    bx(.18, .16, .05, main, .52, .05, .1, T).rotation.y = .4;
+  } else if (kind === 9) {
+    bx(.5, .3, .06, gray, 0, .12, .27, T); bx(.22, .22, .07, acc, 0, .06, .3, T).rotation.z = Math.PI / 4;
+    bx(.1, .08, .07, M(0xe03030, { emissive: lin(0xe03030), emissiveIntensity: .8 }), -.14, -.1, .3, T); bx(.1, .08, .07, M(0x3050e0, { emissive: lin(0x3050e0), emissiveIntensity: .8 }), .14, -.1, .3, T);
+    bx(.7, .12, .06, sec, 0, -.24, .27, T);
+  } else if (kind === 10) {
+    [-1, 1].forEach(s => { const w = bx(.32, .3, .05, glass, s * .21, .08, .27, T); w.rotation.x = -.15; });
+    bx(.5, .2, .06, sec, 0, -.2, .27, T); bx(.14, .1, .07, acc, 0, -.2, .3, T);
+  } else {
+    bx(.28, .16, .06, acc, -.2, .1, .27, T); bx(.28, .16, .06, acc, .2, .1, .27, T);
+    [-.2, .2].forEach(x => { for (let i = 0; i < 3; i++) bx(.26, .014, .07, dark, x, .05 + i * .05, .28, T); });
+    bx(.86, .22, .46, alt, 0, -.38, 0, T);
+  }
+  /* ---- đầu ---- */
+  const head = new THREE.Group(); head.position.set(0, .56, 0); T.add(head);
+  outlined(bx(.34, .32, .32, kind === 8 ? sec : kind === 9 ? main : main, 0, .12, 0, head, true));
+  const eyes = new THREE.Group(); eyes.position.set(0, .15, .17); head.add(eyes);
+  if (kind === 8) { [-1, 1].forEach(s => bx(.1, .05, .04, eyeM, s * .08, 0, 0, eyes)); bx(.22, .16, .06, gray, 0, .06, .16, head); bx(.14, .08, .05, gray, 0, -.02, .2, head); [-1, 1].forEach(s => { bx(.06, .26, .08, sec, s * .2, .3, -.02, head); cy(.018, .018, .22, gray, s * .24, .36, -.1, head); }); bx(.2, .06, .06, sec, 0, .3, .1, head); }
+  else if (kind === 9) { [-1, 1].forEach(s => bx(.09, .05, .04, eyeM, s * .08, 0, 0, eyes)); bx(.22, .16, .06, dark, 0, -.02, .16, head); [-1, 0, 1].forEach(x => bx(.04, .2 - Math.abs(x) * .05, .05, main, x * .1, .36, 0, head)); [-1, 1].forEach(s => { const w = bx(.04, .22, .05, gray, s * .22, .26, -.02, head); w.rotation.z = -s * .5; }); bx(.28, .06, .06, alt, 0, .3, .12, head); }
+  else if (kind === 10) { [-1, 1].forEach(s => { bx(.09, .08, .04, eyeM, s * .08, 0, 0, eyes); cy(.016, .016, .26, main, s * .12, .4, -.02, head); cy(.09, .09, .06, dark, s * .2, .12, 0, head).rotation.z = Math.PI / 2; }); bx(.22, .14, .06, dark, 0, .04, .16, head); bx(.3, .06, .06, main, 0, .3, .1, head); }
+  else { [-1, 1].forEach(s => bx(.1, .04, .04, eyeM, s * .08, 0, 0, eyes)); bx(.22, .12, .06, alt, 0, -.02, .16, head); bx(.1, .06, .07, sec, 0, -.06, .2, head); [-1, 1].forEach(s => { const v = bx(.05, .3, .04, acc, s * .1, .36, .1, head); v.rotation.z = -s * .5; bx(.06, .12, .02, gray, s * .15, .08, .17, head); }); bx(.05, .08, .05, alt, 0, .3, .12, head); }
+  /* ---- vai + tay ---- */
+  [-1, 1].forEach(s => { bx(.3, .34, .36, kind === 11 ? main : main, s * .62, .08, 0, T, true); if (kind === 8) { cy(.05, .05, .6, gray, s * .7, .5, -.13, T); cy(.035, .035, .1, M(0xdfe4ee), s * .7, .83, -.13, T); } if (kind === 9) { [0, .1].forEach(o => { const sp = new THREE.Mesh(new THREE.ConeGeometry(.06, .24, 6), gray); sp.position.set(s * (.62 + o * s * .5), .32 + o * .3, 0); T.add(sp); }); } if (kind === 11) bx(.32, .06, .38, alt, s * .62, .26, 0, T); });
+  if (kind === 10) [-1, 1].forEach(s => { const d = bx(.5, .55, .06, main, s * .3, .02, -.3, T); d.rotation.z = s * .5; bx(.3, .2, .07, glass, s * .3, .12, -.3, T).rotation.z = s * .5; });
+  const limb = (s, pose, mats) => {
+    const sh = new THREE.Group(); sh.position.set(s * .62, -.04, 0); T.add(sh);
+    bx(.22, .44, .26, mats[0], 0, -.22, 0, sh, true);
+    const el = new THREE.Group(); el.position.y = -.44; sh.add(el); bx(.26, .44, .3, mats[1], 0, -.22, 0, el, true);
+    const hand = bx(.2, .2, .22, mats[2], 0, -.5, .02, el);
+    sh.rotation.set(pose[0], 0, s * pose[1]); el.rotation.set(pose[2], 0, s * pose[3]);
+    return { sh, el, hand };
+  };
+  const P = { arcs: null };
+  let aL, aR;
+  if (kind === 8) {
+    aR = limb(-1, [-.1, 1.45, 0, 1.6], [main, main, gray]); aL = limb(1, [0, .15, -.15, 0], [main, main, sec]);
+    const Ax = new THREE.Group(); Ax.rotation.x = Math.PI; Ax.position.set(0, -.5, .02); aR.el.add(Ax);
+    const axM = new THREE.MeshStandardMaterial({ color: 0xffb43a, emissive: 0xff7a10, emissiveIntensity: 1.5, transparent: true, opacity: .95, roughness: .3 });
+    cy(.035, .035, 1.05, axM, 0, .5, 0, Ax, 8);
+    const sh = new THREE.Shape(); sh.moveTo(0, .02); sh.lineTo(.16, -.12); sh.lineTo(.4, -.2); sh.lineTo(.48, .12); sh.lineTo(.4, .44); sh.lineTo(.16, .36); sh.lineTo(0, .22); sh.closePath();
+    const bg = new THREE.ExtrudeGeometry(sh, { depth: .05, bevelEnabled: false }); bg.translate(0, 0, -.025);
+    const b1 = new THREE.Mesh(bg, axM); b1.position.y = .78; Ax.add(b1); const b2 = new THREE.Mesh(bg, axM); b2.position.y = .78; b2.scale.x = -1; Ax.add(b2);
+    const flames = [], fl = new THREE.Group(); fl.position.y = .96; Ax.add(fl);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, m = new THREE.Mesh(new THREE.ConeGeometry(.08, .34, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff9a2a : 0xffd24a, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false })); m.position.set(Math.sin(a) * .3 * (i % 2 ? 1 : -1), -.15 + (i % 3) * .15, 0); m.rotation.z = i % 2 ? -.5 : .5; fl.add(m); flames.push(m); }
+    const ag = xGlow(0xff7a1a, 2.2, .8); ag.position.y = .8; Ax.add(ag);
+    P.Ax = Ax; P.flames = flames; P.ag = ag; P.fl = fl;
+    P.arcs = mkArcs(B, 4, 0x9fe8ff, .75, .2, 2.4, [[.6, .95, 1], [1, 1, 1], [.4, .8, 1]]);
+  } else if (kind === 9) {
+    aR = limb(-1, [0, .2, -.15, 0], [main, main, sec]); aL = limb(1, [-.05, .3, -.3, 0], [main, gray, dark]);
+    aL.hand.visible = false;
+    const Cn = new THREE.Group(); Cn.position.set(0, -.3, .02); aL.el.add(Cn);
+    cy(.15, .17, .5, dark, 0, -.1, 0, Cn); cy(.1, .12, .7, M(0x24262c, { roughness: .35 }), 0, -.55, 0, Cn);
+    [0, 1, 2].forEach(i => { const r = new THREE.Mesh(new THREE.TorusGeometry(.12, .02, 6, 16), gray); r.rotation.x = Math.PI / 2; r.position.set(0, -.3 - i * .18, 0); Cn.add(r); });
+    const mz = new THREE.Mesh(new THREE.SphereGeometry(.1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xc08aff })); mz.position.y = -.95; Cn.add(mz);
+    const orb = xGlow(0xa855f7, 1.4, .9); orb.position.y = -.98; Cn.add(orb);
+    P.Cn = Cn; P.mz = mz; P.orb = orb;
+    P.arcs = mkArcs(B, 4, 0xc79bff, .8, .1, 2.4, [[.8, .6, 1], [1, .6, .9], [1, 1, 1]]);
+    const ex = cy(.06, .06, .5, gray, -.0, .8, -.3, T); ex.rotation.x = .2;
+  } else if (kind === 10) {
+    aR = limb(-1, [-1.4, .15, -.1, 0], [main, main, dark]); aL = limb(1, [-.1, .2, -.5, 0], [main, main, dark]);
+    const Gn = new THREE.Group(); Gn.position.set(0, -.5, .02); aR.el.add(Gn);
+    const gm = M(0x3a3c44, { roughness: .4 }); cy(.08, .08, .36, gm, 0, -.18, 0, Gn); bx(.16, .2, .2, gm, 0, -.04, 0, Gn); cy(.055, .055, .2, M(0x1a1c22), 0, -.42, 0, Gn); bx(.1, .12, .1, acc, 0, -.14, .0, Gn);
+    const flash = xGlow(0xffe14a, 1.1, 0); flash.position.y = -.58; Gn.add(flash);
+    P.Gn = Gn; P.flash = flash; P.muz = new THREE.Object3D(); P.muz.position.y = -.58; Gn.add(P.muz);
+    P.arcs = mkArcs(B, 4, 0xffe14a, .7, .2, 2.3, [[1, .9, .3], [1, 1, .7], [.5, .95, 1]]);
+  } else {
+    aR = limb(-1, [-.6, .5, -.5, 0], [main, main, gray]); aL = limb(1, [0, .2, -.1, 0], [main, main, gray]);
+    const Sb = new THREE.Group(); Sb.position.set(0, -.5, .02); aR.el.add(Sb); Sb.rotation.x = -.4;
+    cy(.045, .05, .3, dark, 0, -.1, 0, Sb); cy(.07, .07, .05, alt, 0, 0, 0, Sb);
+    const bl = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, 1.5, 8), new THREE.MeshBasicMaterial({ color: 0xcffcff })); bl.position.y = -.95; Sb.add(bl);
+    const bo = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 1.55, 10), new THREE.MeshBasicMaterial({ color: 0x35e0f0, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false })); bo.position.y = -.95; Sb.add(bo);
+    const bt = new THREE.Mesh(new THREE.SphereGeometry(.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xcffcff })); bt.position.y = -1.7; Sb.add(bt);
+    const sg = xGlow(0x35e0f0, 2.4, .6); sg.position.y = -.95; Sb.add(sg);
+    P.Sb = Sb; P.bo = bo; P.sg = sg; P.tip = bt;
+    P.arcs = mkArcs(B, 4, 0x7fe0ff, .75, .2, 2.4, [[.5, .9, 1], [1, .95, .4], [1, 1, 1]]);
+  }
+  const u = { color, baseY: .1, inner, body: main, baseCol: c.main, eyes, kind, hat: null, armL: null, armR: null, tail: null, earL: null, earR: null, wingL: null, wingR: null, bulb: null, baseG, B };
+  u.anim = (t, active, ph, dt) => {
+    const k = active ? 1.7 : 1, riding = !!u.veh, F = u.fxo || fx;
+    B.position.y = riding ? .02 : .14; if (baseG.visible !== !riding) baseG.visible = !riding;
+    T.scale.y = 1 + Math.sin(t * 2 + ph) * .012; head.rotation.y = Math.sin(t * .9 + ph) * .18; head.rotation.x = Math.sin(t * 1.3 + ph) * .04;
+    eyeM.color.setHex(c.eye); eyeM.color.multiplyScalar(.75 + Math.sin(t * 5 + ph) * .25 * k);
+    if (aL) aL.sh.rotation.x += (Math.sin(t * 1.7 + ph) * .04 - (aL.sh.userData.d || 0)), aL.sh.userData.d = Math.sin(t * 1.7 + ph) * .04;
+    if (P.arcs) P.arcs(dt, active, F);
+    if (kind === 8) {
+      P.flames.forEach((f, i) => { f.scale.set(1, .7 + Math.abs(Math.sin(t * 12 + i * 2)) * .7, 1); });
+      P.ag.material.opacity = .6 + Math.sin(t * 10) * .2 * k; P.Ax.rotation.z = Math.sin(t * 1.8 + ph) * .06;
+      em(P.fl, 36 * k, { shape: 1, colors: [[1, .55, .12], [1, .3, .1], [1, .85, .3]], life: .8, size: .42, vy: 1.4, spread: .4, grav: -.5, jit: .15 }, dt, .1);
+      em(P.fl, 8 * k, { shape: 0, colors: [[.3, .15, .1], [.4, .25, .2]], life: 1.1, size: .5, vy: 1, spread: .3, jit: .15 }, dt, .5);
+    } else if (kind === 9) {
+      const pu = .6 + Math.abs(Math.sin(t * 3 + ph)) * .5 * k; P.orb.scale.set(1.4 * pu, 1.4 * pu, 1); P.mz.scale.setScalar(.8 + pu * .5);
+      em(P.mz, 16 * k, { shape: 1, colors: [[.7, .4, 1], [1, .6, 1], [1, 1, 1]], life: .6, size: .35, vy: -.6, spread: .4, jit: .08 }, dt);
+      em(P.mz, 5 * k, { shape: 0, colors: [[.35, .3, .45], [.5, .45, .6]], life: 1.2, size: .45, vy: .5, spread: .3, jit: .1 }, dt);
+    } else if (kind === 10) {
+      const ph2 = (t * 2.6 + ph) % 3, fire = ph2 < .35 || (active && Math.random() < .25);
+      P.flash.material.opacity = fire ? .9 : 0; if (fire) em(P.muz, 60, { shape: 1, colors: [[1, .9, .3], [1, 1, .8], [1, .6, .2]], life: .35, size: .38, vy: 0, spread: .8, jit: .1 }, dt);
+      P.Gn.rotation.x = fire ? -.04 : 0;
+    } else {
+      P.bo.material.opacity = .4 + Math.sin(t * 30) * .08 * k; P.bo.scale.set(1 + Math.sin(t * 20) * .12, 1, 1 + Math.sin(t * 20) * .12); P.sg.material.opacity = .5 + Math.sin(t * 4 + ph) * .15 * k;
+      em(P.tip, 26 * k, { shape: 1, colors: [[.3, .95, 1], [1, 1, 1]], life: .7, size: .28, spread: .4, vy: .3, jit: .05 }, dt);
+    }
+    em(B, 3 * k, { shape: 1, colors: [[1, 1, .6], [.6, .9, 1]], life: .6, size: .2, spread: .6, vy: .5, jit: .5 }, dt, 1.4);
+  };
+  g.userData = u; g.scale.setScalar(kind === 10 ? .62 : kind === 8 ? .54 : .58);
   return g;
 }
 function applySkin(tk, skin) {
@@ -1218,7 +1691,7 @@ function clickBoard(x, y) {
    TRẠNG THÁI GAME
    ===================================================================== */
 const S = { players: [], me: null, turn: 0, over: false, waiting: false, forced: 0, ups: [], pool: 1000, started: false, rollResolve: null, selChar: save.char || 0, bots: 2, level: 'normal', net: null, stake: 0, pot: 0, humans: 1, bstake: 0, dseq: 0, decs: {}, decWait: {} };
-const fx = new FX(scene, 900);
+const fx = new FX(scene, 1800);
 let ring = null, ambT = 0;
 
 function say(msg) {
@@ -1357,12 +1830,12 @@ async function moveBack(p, n) {
   camZoom(.8, .45);
   try { for (let s = 0; s < n; s++) { const nx = (p.pos + 39) % 40; await hop(p, nx, .3); p.pos = nx; } } finally { camZoom(1, .7); }
 }
-const startBonus = p => Math.min(5000, 2000 + 300 * Math.max(0, (p.laps || 1) - 1));
+const startBonus = p => Math.round(Math.min(5000, 2000 + 300 * Math.max(0, (p.laps || 1) - 1)) * sk(p, 'start'));
 async function passStart(p) {
   const st0 = stageOf(); p.laps = (p.laps || 0) + 1; const b = startBonus(p);
   say(`${p.name} đi qua XUẤT PHÁT (vòng ${p.laps}), nhận ${money(b)}!`);
   if (stageOf() > st0) { say(`📈 ${p.name} mở vòng ${p.laps + 1}: giá trị nhà và tiền phạt của mọi ô tăng ${stageOf() === 1 ? '+5%' : 'lên tổng +10%'}!`); try { sfx.win(); } catch (e) { } }
-  await gain(p, b);
+  skillPop(p, 'start'); await gain(p, b);
 }
 async function birthday(p) {
   const b = 3000; say(`🎂 SINH NHẬT! ${p.name} dừng đúng ô XUẤT PHÁT, thưởng thêm ${money(b)}!`); sfx.win(); cam.shake = .4;
@@ -1425,7 +1898,7 @@ async function bankrupt(p, to) {
 }
 async function sendToJail(p) {
   say(`🚨 ${p.name} bị đưa vào tù!`); sfx.bad(); floatAt(tokenWorld(p), '🚨 VÀO TÙ', '#ff8a8a');
-  await leap(p, 10); p.pos = 10; p.jail = 2; ring.position.copy(tilePos(10)).setY(TOP + .03); updateHUD();
+  await leap(p, 10); p.pos = 10; p.jail = 2 - sk(p, 'jail', 0); skillPop(p, 'jail'); ring.position.copy(tilePos(10)).setY(TOP + .03); updateHUD();
 }
 
 /* =====================================================================
@@ -1472,7 +1945,7 @@ const BAIL = 500;
 const LEVEL = { easy: 0, normal: 1, hard: 2 };
 const unownedCount = () => TILES.filter(t => t.p && !t.owner).length;
 function botWantsBuy(p, t) {
-  const lv = LEVEL[S.level], left = p.money - buyPrice(t);
+  const lv = LEVEL[S.level], left = p.money - buyPrice(t, p);
   if (t.t === 'prop') {
     const g = groupTiles(t.g), mine = g.filter(x => x.owner === p).length, opp = g.filter(x => x.owner && x.owner !== p);
     const completes = mine === g.length - 1, oppThreat = opp.length === g.length - 1 && opp.every(x => x.owner === opp[0].owner);
@@ -1508,18 +1981,18 @@ async function botManage(p) {
 
 /* ---------- Luật chơi ---------- */
 async function offerBuy(p, t) {
-  if (p.money < buyPrice(t)) { say(`${p.name} không đủ tiền mua ${t.n}.`); await sleep(500); return; }
+  if (p.money < buyPrice(t, p)) { say(`${p.name} không đủ tiền mua ${t.n}.`); await sleep(500); return; }
   const buy = await decide(p, async () => {
     const info = `Tiền phạt người khác: ${money(Math.round(t.p * growth() * RENT_MULT))} (×1,5 giá mua${stageOf() ? ', +' + (stageOf() * 5) + '% theo vòng' : ''})`;
     const col = t.t === 'prop' ? hexCss(GCOL[t.g]) : '#9fb4d6';
-    return modal(`<div style="height:10px;border-radius:6px;background:${col};margin-bottom:10px"></div><div class="big-emoji">${t.t === 'rail' ? '🚆' : t.t === 'util' ? '💡' : '🏙️'}</div><h3>${t.n}</h3><p>Giá: <b style="color:#ffc83d">${money(buyPrice(t))}</b></p><p style="opacity:.8">${info}</p><p style="opacity:.8">Tiền của bạn: ${money(p.money)}</p>`, [{ label: `💰 Mua ${money(t.p)}`, value: true }, { label: 'Bỏ qua', value: false, cls: 'ghost' }], { timeout: 12, def: false });
+    return modal(`<div style="height:10px;border-radius:6px;background:${col};margin-bottom:10px"></div><div class="big-emoji">${t.t === 'rail' ? '🚆' : t.t === 'util' ? '💡' : '🏙️'}</div><h3>${t.n}</h3><p>Giá: <b style="color:#ffc83d">${money(buyPrice(t, p))}</b></p><p style="opacity:.8">${info}</p><p style="opacity:.8">Tiền của bạn: ${money(p.money)}</p>`, [{ label: `💰 Mua ${money(t.p)}`, value: true }, { label: 'Bỏ qua', value: false, cls: 'ghost' }], { timeout: 12, def: false });
   }, async () => { await sleep(700); return botWantsBuy(p, t); });
   if (buy === true) await buyTile(p, t);
 }
 async function buyTile(p, t) {
-  p.money -= buyPrice(t); t.owner = p; t.lv = 0; p.props.push(t); refreshTile(t, true);
+  skillPop(p, 'buy'); p.money -= buyPrice(t, p); t.owner = p; t.lv = 0; p.props.push(t); refreshTile(t, true);
   p.el.classList.remove('up'); void p.el.offsetWidth; p.el.classList.add('down');
-  say(`🏠 ${p.name} mua ${t.n} giá ${money(buyPrice(t))}!`); sfx.buy();
+  say(`🏠 ${p.name} mua ${t.n} giá ${money(buyPrice(t, p))}!`); sfx.buy();
   floatAt(t.pos, '🏠 ' + t.n, '#ffe066');
   playBuyFX(fx, t.pos.clone(), p.type === 'bot' ? 'coins' : p.cos.fx, p.color, scene);
   cam.shake = .25; updateHUD(); await sleep(900);
@@ -1651,7 +2124,7 @@ async function kickOut(t, kicker, victim) {
   fx.emit(ghost.position, { n: 40, shape: 3, colors: [vc, [1, 1, 1], [1, .85, .3]], life: 1, size: .6, sphere: true, speed: 6 });
   scene.remove(ghost);
 }
-const buyoutPrice = t => Math.round(investOf(t) * 1.5 / 100) * 100;
+const buyoutPrice = (t, p) => Math.round(investOf(t) * 1.5 * sk(p, 'buyout') / 100) * 100;
 function botWantsBuyout(p, t, price) {
   const lv = LEVEL[S.level], left = p.money - price; if (lv === 0) return false;
   if (t.t === 'prop') { const gt = groupTiles(t.g), mine = gt.filter(x => x.owner === p).length; if (mine === gt.length - 1) return left >= (lv === 2 ? 1500 : 4000); }
@@ -1659,20 +2132,21 @@ function botWantsBuyout(p, t, price) {
 }
 async function offerBuyout(p, t) {
   const o = t.owner; if (!o || o === p || o.bankrupt || p.bankrupt) return;
-  const price = buyoutPrice(t); if (p.money < price) return;
+  const price = buyoutPrice(t, p); if (p.money < price) return;
   const buy = await decide(p, async () => modal(`<div class="big-emoji">🏷️</div><h3>Mua lại ${t.n}?</h3><p>Chủ hiện tại: <b style="color:${hexCss(o.color)}">${o.name}</b>${t.t === 'prop' ? ' · ' + LV_NAME[t.lv] : ''}</p><p>Giá mua lại: <b style="color:#ffc83d">${money(price)}</b></p>`, [{ label: '🏷️ Mua lại ' + money(price), value: true }, { label: 'Bỏ qua', value: false, cls: 'ghost' }], { timeout: 12, def: false }),
     async () => { await sleep(700); return botWantsBuyout(p, t, price); });
   if (buy === true && p.money >= price && t.owner === o && !o.bankrupt) {
-    p.money -= price; o.money += price; o.props.splice(o.props.indexOf(t), 1); t.owner = p; p.props.push(t); refreshTile(t, true); kickOut(t, p, o).catch(console.error);
+    skillPop(p, 'buyout'); p.money -= price; o.money += price; o.props.splice(o.props.indexOf(t), 1); t.owner = p; p.props.push(t); refreshTile(t, true); kickOut(t, p, o).catch(console.error);
     flyCoins(tokenWorld(p), tokenWorld(o), 8); floatAt(tokenWorld(p), '-' + money(price), '#ff7d7d'); floatAt(tokenWorld(o), '+' + money(price), '#7dff9c');
     say(`🏷️ ${p.name} mua lại ${t.n} từ ${o.name} giá ${money(price)}!`); sfx.buy();
     playBuyFX(fx, t.pos.clone(), p.type === 'bot' ? 'coins' : p.cos.fx, p.color, scene); cam.shake = .25; updateHUD(); await sleep(900);
   }
 }
 async function payRent(p, t, roll) {
-  const rent = rentOf(t, roll), o = t.owner;
+  const o = t.owner, rent = Math.round(rentOf(t, roll) * sk(p, 'rentOut') * sk(o, 'rentIn'));
   if (o.bankrupt) return;
   if (p.inv.shield > 0) { consume(p, 'shield'); say(`🛡️ ${p.name} dùng khiên, miễn thuê ${t.n}!`); floatAt(tokenWorld(p), '🛡️ Miễn thuê!', '#7fe7ff'); fx.emit(tokenWorld(p).setY(TOP + 1), { n: 30, shape: 1, color: [.4, .9, 1], life: 1, size: .5, sphere: true, speed: 3 }); await sleep(700); return; }
+  skillPop(p, 'rentOut'); skillPop(o, 'rentIn');
   say(`${p.name} trả ${money(rent)} tiền thuê ${t.n} cho ${o.name}.`);
   await sleep(reactFX(p, t, o) || 500);
   await charge(p, rent, o, 'rent');
@@ -1705,7 +2179,7 @@ async function landOn(p, roll) {
       else if (t.owner === p) await offerUpgrade(p, t);
       else { await payRent(p, t, roll); if (!p.bankrupt && t.owner && t.owner !== p) await offerBuyout(p, t); }
       break;
-    case 'tax': say(`${p.name} đóng ${t.n} ${money(t.amt)}.`); await charge(p, t.amt, null, 'tax'); break;
+    case 'tax': { const ta = Math.round(t.amt * sk(p, 'tax')); skillPop(p, 'tax'); say(`${p.name} đóng ${t.n} ${money(ta)}.`); await charge(p, ta, null, 'tax'); break; }
     case 'chance': await drawCard(p); break;
     case 'park': { const a = S.pool; S.pool = 1000; say(`🅿️ ${p.name} nhận quỹ ${money(a)}!`); await gain(p, a); break; }
     case 'gj': await sendToJail(p); break;
@@ -1800,6 +2274,7 @@ function animToken(tk, t, active) {
   if (u.earL) { u.earL.rotation.x = Math.sin(t * 3 + ph) * .08; u.earR.rotation.x = Math.sin(t * 3 + ph + 2) * .08; }
   if (u.halo) { u.halo.position.y = .33 + Math.sin(t * 2.4) * .04; u.halo.rotation.z = t; }
   if (u.bulb) u.bulb.material.emissiveIntensity = .8 + Math.sin(t * 6) * .6;
+  if (u.anim) { const dt = Math.min(.1, Math.max(0, t - (u._lt == null ? t : u._lt))); u._lt = t; u.anim(t, active, ph, dt); }
   u.eyes.scale.y = ((t * .9 + ph) % 3.2 < .12) ? .1 : 1;
 }
 async function gameLoop() {
@@ -1819,12 +2294,12 @@ function showInfo(i) {
   const t = TILES[i], el = $('#info'); el.classList.remove('hidden');
   const col = t.t === 'prop' ? hexCss(GCOL[t.g]) : '#9fb4d6';
   let h = `<div class="sw" style="background:${col}"></div><h4>${t.n}</h4>`;
-  if (t.p) h += `<p>Giá: ${money(buyPrice(t))}</p>`;
+  if (t.p) h += `<p>Giá: ${money(buyPrice(t, S.me))}</p>`;
   if (t.p) h += `<p>Tiền phạt: ${money(rentOf(t, 0))} (×1,5 giá đã mua${t.t === 'prop' ? ' + nâng cấp' : ''}${stageOf() ? ' · +' + (stageOf() * 5) + '% theo vòng' : ''})</p>`;
   if (t.t === 'prop') h += `<p>Nâng cấp: ${money(houseCost(t))}/cấp</p>`;
   if (t.sp) h += '<p>⭐ Ô đặc biệt: giá cao hơn 5%</p>';
-  if (t.owner && t.owner !== S.me) h += `<p>Giá mua lại: ${money(buyoutPrice(t))}</p>`;
-  if (t.link) h += '<p>🦅 Liên kết 3 ô (cánh đại bàng): tiền thuê ×2.5</p>';
+  if (t.owner && t.owner !== S.me) h += `<p>Giá mua lại: ${money(buyoutPrice(t, S.me))}</p>`;
+  if (t.link) h += '<p>🪽 Liên kết 3 ô (thần Olympus + cánh thiên thần đen): tiền phạt ×2.5</p>';
   if (t.owner) h += `<p>Chủ: <b style="color:${hexCss(t.owner.color)}">${t.owner.name}</b>${t.t === 'prop' ? ` · ${LV_NAME[t.lv]}` : ''}</p>`;
   else if (t.p) h += '<p>Chưa có chủ</p>';
   if (t.t === 'tax') h += `<p>Phải đóng ${money(t.amt)}</p>`;
@@ -1852,7 +2327,7 @@ function initPV() {
   const pod = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, .35, 40), new THREE.MeshStandardMaterial({ color: 0x3b2f7a, roughness: .4, metalness: .3 })); pod.position.y = -.1; pv.scene.add(pod);
   const rg = new THREE.Mesh(new THREE.TorusGeometry(2.6, .06, 8, 60), new THREE.MeshBasicMaterial({ color: 0xffc83d })); rg.rotation.x = Math.PI / 2; rg.position.y = .1; pv.scene.add(rg);
   pv.fx = new FX(pv.scene, 500);
-  pv.token = makeToken(save.char, PCOL[0]); pv.token.scale.setScalar(1.25); pv.scene.add(pv.token);
+  pv.token = makeToken(save.char, PCOL[0]); pv.token.userData.fxo = pv.fx; pv.token.scale.multiplyScalar(1.25); pv.scene.add(pv.token);
   pv.die = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), diceMaterials('white')); pv.die.position.set(0, 1, 0); pv.scene.add(pv.die);
   pv.sprite = emojiSprite('🛡️', 1.8); pv.sprite.position.set(0, 1.6, 0); pv.sprite.visible = false; pv.scene.add(pv.sprite);
   pv.cfg = Object.assign({}, save.equip); pv.ready = true;
@@ -1882,13 +2357,16 @@ function updatePV(dt) {
   pv.fx.update(dt); pv.r.render(pv.scene, pv.cam);
 }
 const COIN_X = 25000, kfmt = n => n >= 1000 ? (n / 1000) + 'K' : '' + n;
+const charDesc = k => { const q = SKILLS[k]; return q ? `Nhân vật 3D có hiệu ứng riêng.<br>${q.e} <b>Kỹ năng ${q.n}</b>: ${q.d}.` : 'Nhân vật cơ bản.'; };
+function equipChar(k) { save.char = k; S.selChar = k; persist(); updateCur(); buildIntro(); if (pv.cfg) pv.cfg.char = k; if (pv.ready) scenePVToken(); if (L.rm) L.rm.presence(myPresence()).catch(() => { }); }
+function openShopChar(i) { shopCat = 'char'; openShop(); const it = SHOP.find(x => x.id === 'char_' + i); if (it) selectItem(it); }
 function owned(it) { return it.price === 0 || !!save.owned[it.id]; }
 function renderShop() {
   $('#tabs').innerHTML = CATS.map(c => `<button class="tab ${c[0] === shopCat ? 'on' : ''}" data-c="${c[0]}">${c[1]}</button>`).join('');
   $('#tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { shopCat = b.dataset.c; shopSel = null; renderShop(); });
   const list = SHOP.filter(i => i.cat === shopCat);
   $('#grid').innerHTML = list.map(it => {
-    const eq = it.cat !== 'item' && save.equip[it.cat] === it.val, pr = `💎 ${it.price} · 🪙 ${kfmt(it.price * COIN_X)}`;
+    const eq = it.cat === 'char' ? save.char === it.val : (it.cat !== 'item' && save.equip[it.cat] === it.val), pr = `💎 ${it.price} · 🪙 ${kfmt(it.price * COIN_X)}`;
     const st = it.cat === 'item' ? `<span class="pr">${pr}<br>có ${save.items[it.val] || 0}</span>` : owned(it) ? `<span class="ok">${eq ? 'Đang dùng' : 'Đã sở hữu'}</span>` : `<span class="pr">${pr}</span>`;
     return `<div class="sc ${shopSel && shopSel.id === it.id ? 'sel' : ''}" data-id="${it.id}">${eq ? '<span class="tag">✓</span>' : ''}<span class="e">${it.emoji}</span><b>${it.name}</b>${st}</div>`;
   }).join('');
@@ -1898,7 +2376,7 @@ function renderShop() {
 }
 function selectItem(it) {
   sfx.pop(); shopSel = it;
-  if (it.cat !== 'item') pv.cfg[it.cat] = it.val;
+  if (it.cat === 'char') { pv.cfg.char = it.val; scenePVToken(); } else if (it.cat !== 'item') pv.cfg[it.cat] = it.val;
   pvRefresh(); pvBurst(); renderShop();
 }
 function renderShopInfo() {
@@ -1907,10 +2385,10 @@ function renderShopInfo() {
   let btn;
   const buy = `<button class="btn" id="shopActG">💎 ${it.price}</button> <button class="btn" id="shopActC" style="background:#ffd24a">🪙 ${fmtN(it.price * COIN_X)}</button>`;
   if (it.cat === 'item' || !owned(it)) btn = buy;
-  else if (save.equip[it.cat] === it.val) btn = '<button class="btn" disabled>✓ Đang dùng</button>';
+  else if (it.cat === 'char' ? save.char === it.val : save.equip[it.cat] === it.val) btn = '<button class="btn" disabled>✓ Đang dùng</button>';
   else btn = '<button class="btn" id="shopAct">Trang bị</button>';
-  el.innerHTML = `<h4>${it.emoji} ${it.name}</h4><p>${it.desc}</p>${btn}<p id="shopMsg" style="min-height:20px;color:#ff9c9c;margin:6px 0 0"></p>`;
-  const b = $('#shopAct'); if (b) b.onclick = () => { save.equip[it.cat] = it.val; persist(); applyEquip(); sfx.pop(); renderShop(); };
+  el.innerHTML = `<h4>${it.emoji} ${it.name}</h4><p>${it.cat === 'char' ? charDesc(it.val) : it.desc}</p>${btn}<p id="shopMsg" style="min-height:20px;color:#ff9c9c;margin:6px 0 0"></p>`;
+  const b = $('#shopAct'); if (b) b.onclick = () => { if (it.cat === 'char') equipChar(it.val); else { save.equip[it.cat] = it.val; persist(); applyEquip(); } sfx.pop(); renderShop(); };
   const bg = $('#shopActG'), bc = $('#shopActC'); if (bg) bg.onclick = () => buyItem(it, 'g'); if (bc) bc.onclick = () => buyItem(it, 'c');
 }
 function buyItem(it, cur) {
@@ -1918,10 +2396,11 @@ function buyItem(it, cur) {
   if (have < price) { const m = $('#shopMsg'); m.textContent = `Không đủ ${cur === 'g' ? '💎' : '🪙'} – nhận quà hằng ngày hoặc thắng ván để có thêm!`; $('#pvInfo').classList.remove('shake'); void $('#pvInfo').offsetWidth; $('#pvInfo').classList.add('shake'); sfx.bad(); return; }
   if (cur === 'g') save.gems -= price; else save.coins -= price;
   if (it.cat === 'item') { save.items[it.val] = (save.items[it.val] || 0) + 1; if (S.me && !S.net) S.me.inv[it.val] = (S.me.inv[it.val] || 0) + 1; }
+  else if (it.cat === 'char') { save.owned[it.id] = true; equipChar(it.val); }
   else { save.owned[it.id] = true; save.equip[it.cat] = it.val; applyEquip(); }
   persist(); sfx.buy(); pvBurst(); renderShop(); updateHUD();
 }
-function openShop() { if (!pv.ready) initPV(); $('#shop').classList.remove('hidden'); pv.open = true; pv.cfg = Object.assign({}, save.equip); pvResize(); pvRefresh(); renderShop(); }
+function openShop() { if (!pv.ready) initPV(); $('#shop').classList.remove('hidden'); pv.open = true; pv.cfg = Object.assign({}, save.equip); pv.cfg.char = save.char; if (pv.token && pv.token.userData.kind !== save.char) scenePVToken(); pvResize(); pvRefresh(); renderShop(); }
 function closeShop() { $('#shop').classList.add('hidden'); pv.open = false; updateHUD(); }
 
 /* =====================================================================
@@ -2201,6 +2680,36 @@ function badgeTex(emoji, color) {
 const glowSprite = (color, size, op) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(color), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: op })); sp.scale.set(size, size, 1); return sp; };
 const zodOf = o => ZOD[(o.i * 5) % 12];
 
+/* ---- Biểu tượng 12 vị thần Olympus (3D, vàng phát sáng) ---- */
+const OLY = [
+  { n: 'Zeus', e: '⚡', col: 0xffe680 }, { n: 'Hera', e: '👑', col: 0x6ee7d0 }, { n: 'Poseidon', e: '🔱', col: 0x5ac8ff },
+  { n: 'Demeter', e: '🌾', col: 0xf2d060 }, { n: 'Athena', e: '🛡️', col: 0xdfe8ff }, { n: 'Apollo', e: '☀️', col: 0xffc040 },
+  { n: 'Artemis', e: '🌙', col: 0xcfe0ff }, { n: 'Ares', e: '⚔️', col: 0xff5a4a }, { n: 'Aphrodite', e: '💖', col: 0xff7ab8 },
+  { n: 'Hephaestus', e: '🔨', col: 0xff9a40 }, { n: 'Hermes', e: '🪽', col: 0xb0f0ff }, { n: 'Dionysus', e: '🍇', col: 0xb070ff }
+];
+function mkGodEmblem(gi) {
+  const god = OLY[gi % 12], G = new THREE.Group();
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xc08a18, emissiveIntensity: .75, metalness: .85, roughness: .22 });
+  const glow = new THREE.MeshStandardMaterial({ color: god.col, emissive: god.col, emissiveIntensity: 1.2, metalness: .3, roughness: .3 });
+  const add = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); G.add(m); return m; };
+  const ext = (shape, depth, mat, bevel = .02) => { const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2 }); geo.translate(0, 0, -depth / 2); return new THREE.Mesh(geo, mat); };
+  const CY = (a, b, h, s = 10) => new THREE.CylinderGeometry(a, b, h, s), SPH = r => new THREE.SphereGeometry(r, 14, 10);
+  switch (gi % 12) {
+    case 0: { const s = new THREE.Shape(); [[.14, .62], [-.2, .04], [-.02, .04], [-.16, -.62], [.22, -.08], [.02, -.08], [.2, .62]].forEach((p, i) => i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1])); s.closePath(); G.add(ext(s, .1, glow, .03)); break; }
+    case 1: { add(new THREE.TorusGeometry(.3, .05, 8, 24), gold, 0, -.1, 0, Math.PI / 2); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; add(new THREE.ConeGeometry(.06, .28 + (i % 2) * .12, 6), gold, Math.sin(a) * .3, .08 + (i % 2) * .06, Math.cos(a) * .3); } add(SPH(.09), glow, 0, .0, .3); [-1, 0, 1].forEach(s => { add(SPH(.1), glow, s * .16, .5, 0).scale.set(.7, 1.6, .5); }); break; }
+    case 2: { add(CY(.03, .03, 1.2), gold, 0, 0, 0); [-1, 0, 1].forEach(s => { add(CY(.025, .025, .46), gold, s * .2, .4, 0); add(new THREE.ConeGeometry(.06, .18, 6), glow, s * .2, .72, 0); }); const arc = add(new THREE.TorusGeometry(.2, .03, 8, 16, Math.PI), gold, 0, .2, 0, 0, 0, Math.PI); add(CY(.03, .03, .45), gold, 0, .35, 0); break; }
+    case 3: { for (let i = -2; i <= 2; i++) { const st = add(CY(.012, .012, .9, 6), gold, i * .1, 0, 0, 0, 0, -i * .09); for (let j = 0; j < 5; j++) { [-1, 1].forEach(s => add(SPH(.04), glow, i * .1 + s * .035 - i * .09 * (.2 + j * .1), .12 + j * .09, 0).scale.set(.7, 1.6, .7)); } } add(new THREE.TorusGeometry(.14, .03, 8, 18), gold, 0, -.3, 0, Math.PI / 2); break; }
+    case 4: { add(CY(.42, .42, .07, 28), gold, 0, 0, 0, Math.PI / 2); add(new THREE.TorusGeometry(.4, .035, 8, 32), glow, 0, 0, .04); add(SPH(.14), glow, 0, 0, .06).scale.z = .6; add(CY(.02, .02, 1.3), gold, .1, .05, -.08, 0, 0, -.5); add(new THREE.ConeGeometry(.06, .2, 6), glow, .45, .62, -.08, 0, 0, -.5); break; }
+    case 5: { add(SPH(.26), glow, 0, 0, 0); for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, r = add(new THREE.ConeGeometry(.06, .3 + (i % 2) * .1, 5), gold, Math.sin(a) * .42, Math.cos(a) * .42, 0); r.rotation.z = -a; } add(new THREE.TorusGeometry(.34, .02, 6, 30), gold, 0, 0, 0); break; }
+    case 6: { const s = new THREE.Shape(); s.absarc(0, 0, .45, -2.3, 2.3, false); s.absarc(.2, 0, .37, 2.0, -2.0, true); G.add(ext(s, .1, glow, .02)); add(CY(.015, .015, 1.0, 6), gold, 0, 0, 0, 0, 0, Math.PI / 2 + .2); add(new THREE.ConeGeometry(.05, .14, 6), gold, .5, .1, 0, 0, 0, -Math.PI / 2 + .2); break; }
+    case 7: { [-1, 1].forEach(s => { const b = add(new THREE.BoxGeometry(.09, 1.1, .03), glow, 0, 0, 0, 0, 0, s * .6); add(new THREE.BoxGeometry(.3, .06, .06), gold, -s * .22, -.32, 0, 0, 0, s * .6); add(new THREE.ConeGeometry(.045, .14, 4), glow, s * .56, .46, 0, 0, 0, -s * .6); }); add(SPH(.07), gold, 0, 0, .04); break; }
+    case 8: { const s = new THREE.Shape(); s.moveTo(0, -.4); s.bezierCurveTo(-.55, -.05, -.4, .4, 0, .2); s.bezierCurveTo(.4, .4, .55, -.05, 0, -.4); G.add(ext(s, .12, glow, .03)); break; }
+    case 9: { add(new THREE.BoxGeometry(.55, .26, .26), gold, 0, .32, 0); add(CY(.04, .04, .9), new THREE.MeshStandardMaterial({ color: 0x7a4a2a, roughness: .6 }), 0, -.15, 0); add(new THREE.BoxGeometry(.16, .22, .2), glow, .34, .32, 0); break; }
+    case 10: { add(CY(.025, .025, 1.1), gold, 0, 0, 0); [-1, 1].forEach(s => { for (let i = 0; i < 4; i++) { const w = add(SPH(.1), glow, s * (.12 + i * .1), .42 + i * .035, 0); w.scale.set(1.3, .35, .5); w.rotation.z = s * (.25 + i * .1); } }); add(SPH(.07), gold, 0, .55, 0); const pts1 = [], pts2 = []; for (let i = 0; i <= 30; i++) { const y = -.4 + i / 30 * .85, a = i / 30 * 9; pts1.push(V3(Math.sin(a) * .09, y, Math.cos(a) * .09)); pts2.push(V3(-Math.sin(a) * .09, y, -Math.cos(a) * .09)); } [pts1, pts2].forEach(p => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p), 40, .018, 6), glow)); break; }
+    default: { [[0, .3, 0], [-.14, .15, 0], [.14, .15, 0], [-.07, 0, 0], [.07, 0, 0], [0, -.15, 0], [-.21, .3, 0], [.21, .3, 0], [-.14, .0, 0], [.14, 0, 0]].forEach(p => add(SPH(.1), glow, p[0], p[1] - .05, 0)); add(CY(.02, .02, .28), gold, 0, .55, 0, 0, 0, .3); add(SPH(.15), new THREE.MeshStandardMaterial({ color: 0x4fbf5a, emissive: 0x1a6a2a, emissiveIntensity: .5 }), .15, .62, 0).scale.set(1.4, .3, 1); }
+  }
+  G.userData.god = god; return G;
+}
 function mkEagleWing(mirror) {
   FEATHER = FEATHER || mkFeather();
   const root = new THREE.Group(), wing = new THREE.Group(); root.add(wing);
@@ -2220,12 +2729,15 @@ function mkEagleWing(mirror) {
   wing.scale.x = mirror ? -1 : 1; wing.rotation.z = mirror ? -.7 : .7; root.userData = { wing, mirror };
   return root;
 }
-function mkEagle() {
-  const G = new THREE.Group(), wA = mkEagleWing(false), wB = mkEagleWing(true);
+function mkEagle(gi) {
+  const god = OLY[gi % 12], G = new THREE.Group(), wA = mkEagleWing(false), wB = mkEagleWing(true);
   wB.rotation.y = Math.PI; wA.scale.setScalar(.6); wB.scale.setScalar(.6); G.add(wA, wB);
-  const orb = new THREE.Mesh(new THREE.SphereGeometry(.34, 20, 14), new THREE.MeshStandardMaterial({ color: 0x1a0b2e, emissive: 0xa855f7, emissiveIntensity: 1.3, metalness: .4, roughness: .3 })); G.add(orb);
-  const halo = glowSprite(0xa855f7, 3.8, .9); G.add(halo);
-  G.userData = { wings: [wA, wB], halo, orb };
+  const emb = mkGodEmblem(gi); emb.scale.setScalar(.95); G.add(emb);
+  const rm = new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xffb62e, emissiveIntensity: 1, metalness: .8, roughness: .25 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.78, .03, 8, 48), rm); G.add(ring);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(.92, .018, 6, 48), new THREE.MeshBasicMaterial({ color: 0xc79bff, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false })); G.add(ring2);
+  const halo = glowSprite(0xa855f7, 4.4, .85), halo2 = glowSprite(god.col, 2.4, .6); G.add(halo, halo2);
+  G.userData = { wings: [wA, wB], halo, halo2, emb, ring, ring2, god };
   return G;
 }
 function mkMarker(t, owner) {
@@ -2255,11 +2767,11 @@ function recomputeLinks() {
   let formed = null;
   Object.keys(links.wings).forEach(k => { if (!wantW[k]) { const o = links.wings[k]; delete links.wings[k]; removeAnim(o.obj); } });
   Object.keys(wantW).forEach(k => {
-    if (links.wings[k]) return; const d = wantW[k], obj = mkEagle(), a = TILES[d.s].pos, b = TILES[d.s + 2].pos, dir = b.clone().sub(a).setY(0).normalize();
+    if (links.wings[k]) return; const d = wantW[k], gi = (d.s + d.o.i * 5) % 12, obj = mkEagle(gi), a = TILES[d.s].pos, b = TILES[d.s + 2].pos, dir = b.clone().sub(a).setY(0).normalize();
     const mid = a.clone().add(b).multiplyScalar(.5);
     obj.position.set(mid.x, TOP + 3.6, mid.z); obj.rotation.y = Math.atan2(dir.x, dir.z); scene.add(obj); obj.scale.setScalar(.01);
     tween(1.1, u => obj.scale.setScalar(Math.max(.01, u)), EASE.back);
-    links.wings[k] = { obj, ph: Math.random() * 6, tiles: [d.s, d.s + 1, d.s + 2], o: d.o, mid, dir }; formed = d;
+    links.wings[k] = { obj, ph: Math.random() * 6, tiles: [d.s, d.s + 1, d.s + 2], o: d.o, mid, dir, god: OLY[gi] }; formed = d;
   });
   Object.keys(links.markers).forEach(k => { const m = links.markers[k]; if (wantM[k] !== m.owner) { delete links.markers[k]; removeAnim(m.obj); } });
   Object.keys(wantM).forEach(k => {
@@ -2272,8 +2784,8 @@ function recomputeLinks() {
     }
   });
   if (formed && S.started) {
-    const d = formed; say(`🦅 ${d.o.name} nối 3 ô liền kề – cánh đại bàng đen ánh trắng xuất hiện, tiền thuê ×2.5!`); sfx.win(); cam.shake = .4;
-    const mid = links.wings[d.s + '_' + d.o.i].mid; floatAt(mid, '🦅 ×2.5', '#e6d4ff');
+    const d = formed, lw = links.wings[d.s + '_' + d.o.i], gd = lw.god; say(`${gd.e} ${d.o.name} nối 3 ô liền kề – thần ${gd.n} giáng thế cùng đôi cánh thiên thần đen, tiền phạt ×2.5!`); sfx.win(); cam.shake = .5;
+    const mid = lw.mid; floatAt(mid, `${gd.e} ${gd.n.toUpperCase()} ×2.5`, '#e6d4ff'); lightBeam(mid, 0xa855f7, 10, 1.6);
     [0, 250, 500].forEach(dl => setTimeout(() => { shockwave(scene, mid, dl ? 0xffffff : 0xa855f7); fx.emit(mid.clone().setY(TOP + 3), { n: 44, shape: pick([1, 2, 3]), colors: PURPLE, life: 2.2, size: .5, vy: 1, spread: 3, grav: 1.4, jit: 1.2 }); }, dl));
   }
 }
@@ -2283,7 +2795,10 @@ function updateLinks(t, dt) {
     const f = Math.sin(t * 2.6 + w.ph), g = w.obj.userData;
     g.wings.forEach(wg => { wg.userData.wing.rotation.x = -.2 + f * .55; });
     w.obj.position.y = TOP + 3.6 + Math.sin(t * 1.3 + w.ph) * .3; w.obj.rotation.z = Math.sin(t * 1.1 + w.ph) * .06;
-    g.halo.material.opacity = .7 + Math.sin(t * 2.2 + w.ph) * .2; g.orb.material.emissiveIntensity = 1.2 + Math.sin(t * 3 + w.ph) * .4;
+    g.halo.material.opacity = .7 + Math.sin(t * 2.2 + w.ph) * .2; g.halo2.material.opacity = .5 + Math.sin(t * 3 + w.ph) * .2;
+    g.emb.rotation.y = t * .9 + w.ph; g.emb.position.y = Math.sin(t * 1.8 + w.ph) * .12;
+    g.ring.rotation.x = Math.PI / 2 + Math.sin(t * 1.2 + w.ph) * .35; g.ring.rotation.z = t * .7; g.ring2.rotation.x = 1 + Math.sin(t * .8 + w.ph) * .4; g.ring2.rotation.y = t * 1.3;
+    w.pulse = (w.pulse || 0) - dt; if (w.pulse <= 0) { w.pulse = 2.4 + Math.random() * 1.2; fx.emit(w.obj.position, { n: 28, shape: pick([1, 2, 3]), colors: [rgbOf(g.god.col), [.7, .4, 1], [1, 1, 1]], life: 1.3, size: .42, sphere: true, speed: 3.2 }); }
     if (Math.random() < dt * 26) { const sp = rnd(-3.8, 3.8), p = w.mid.clone(); p.x += w.dir.x * sp + rnd(-.5, .5); p.z += w.dir.z * sp + rnd(-.5, .5); p.y = TOP + 3.2 + rnd(0, .8); fx.emit(p, { n: 1, shape: pick([1, 2, 3]), colors: PURPLE, life: 2.2, size: .38, vy: -.4, spread: .25, grav: .9, jit: .15 }); }
   });
   Object.values(links.markers).forEach(m => {
@@ -2527,7 +3042,7 @@ const L = { rm: null, code: '', host: false, offs: [], bots: 1, level: 'normal',
 const roomFeeLabel = () => fmtN(ROOM_FEE / 1000) + 'k 🪙';
 const OKC = { hat: ['none', 'party', 'wizard', 'crown', 'halo'], skin: ['default', 'ice', 'neon', 'gold'], trail: ['none', 'spark', 'hearts', 'fire', 'rainbow'], fx: ['coins', 'hearts', 'stars', 'fireworks'], veh: VEHS };
 const DEFC = { hat: 'none', skin: 'default', trail: 'spark', fx: 'coins', veh: 'none' };
-const validKind = k => ((k | 0) >= 0 && (k | 0) <= 3) ? (k | 0) : 0;
+const validKind = k => ((k | 0) >= 0 && (k | 0) <= 11) ? (k | 0) : 0;
 function cleanCos(c) { const o = {}; c = c || {}; for (const k in OKC) o[k] = OKC[k].includes(c[k]) ? c[k] : DEFC[k]; return o; }
 function cleanInv(i) { i = i || {}; const f = v => Math.max(0, Math.min(9, v | 0)); return { shield: f(i.shield), lucky: f(i.lucky), jail: f(i.jail) }; }
 const myName = () => cleanName(save.name);
@@ -2563,8 +3078,8 @@ function renderAcc() {
   $('#accList').querySelectorAll('.accb').forEach(b => b.onclick = () => { sfx.pop(); selectAcc(ACC.list.find(a => a.id === b.dataset.id)); });
 }
 function renderNewChar() {
-  $('#newChar').innerHTML = CHARS.map((c, i) => `<div class="ch ${i === NC ? 'on' : ''}" data-i="${i}"><span class="e">${c.e}</span><b>${c.n}</b></div>`).join('');
-  $('#newChar').querySelectorAll('.ch').forEach(el => el.onclick = () => { NC = +el.dataset.i; sfx.pop(); renderNewChar(); });
+  $('#newChar').innerHTML = CHARS.map((c, i) => `<div class="ch ${i === NC ? 'on' : ''} ${i >= 4 ? 'lock' : ''}" data-i="${i}"><span class="e">${c.e}</span><b>${c.n}${i >= 4 ? ' 🔒' : ''}</b></div>`).join('');
+  $('#newChar').querySelectorAll('.ch').forEach(el => el.onclick = () => { const i = +el.dataset.i; if (i >= 4) { sfx.bad(); return; } NC = i; sfx.pop(); renderNewChar(); });
 }
 function openNew() { NC = 0; $('#newName').value = ''; renderNewChar(); $('#newBack').classList.toggle('hidden', !ACC.list.length); showScr('scrNew'); }
 function selectAcc(a) {
@@ -2578,8 +3093,11 @@ function selectAcc(a) {
   }, 350);
 }
 function buildIntro() {
-  $('#charPick').innerHTML = CHARS.map((c, i) => `<div class="ch ${i === S.selChar ? 'on' : ''}" data-i="${i}"><span class="e">${c.e}</span><b>${c.n}</b></div>`).join('');
-  $('#charPick').querySelectorAll('.ch').forEach(el => el.onclick = () => { S.selChar = +el.dataset.i; save.char = S.selChar; persist(); updateCur(); sfx.pop(); buildIntro(); if (pv.ready) scenePVToken(); if (L.rm) L.rm.presence(myPresence()).catch(() => { }); });
+  const isLock = i => i >= 4 && !save.owned['char_' + i];
+  $('#charPick').innerHTML = CHARS.map((c, i) => `<div class="ch ${i === S.selChar ? 'on' : ''} ${isLock(i) ? 'lock' : ''}" data-i="${i}"><span class="e">${c.e}</span><b>${c.n}${isLock(i) ? ' 🔒' : ''}</b></div>`).join('');
+  let inf = $('#charSkill'); if (!inf) { $('#charPick').insertAdjacentHTML('afterend', '<p id="charSkill" style="font-size:13px;margin:8px 0 0;min-height:36px"></p>'); inf = $('#charSkill'); }
+  { const q = SKILLS[S.selChar]; inf.innerHTML = q ? `${q.e} <b>${q.n}</b>: ${q.d}` : 'Nhân vật cơ bản · mua nhân vật mới có kỹ năng riêng trong 🛒 Cửa hàng'; }
+  $('#charPick').querySelectorAll('.ch').forEach(el => el.onclick = () => { if (isLock(+el.dataset.i)) { sfx.bad(); openShopChar(+el.dataset.i); return; } S.selChar = +el.dataset.i; save.char = S.selChar; persist(); updateCur(); sfx.pop(); buildIntro(); if (pv.ready) scenePVToken(); if (L.rm) L.rm.presence(myPresence()).catch(() => { }); });
   optRow($('#botPick'), [[1, '1'], [2, '2'], [3, '3']], S.bots, v => { S.bots = v; buildIntro(); });
   optRow($('#lvPick'), Object.entries(LVL_LABEL), S.level, v => { S.level = v; buildIntro(); });
   optRow($('#stakePick'), [[0, 'Miễn phí'], ...STAKES.map(s => [s, kfmt(s) + ' 🪙'])], S.bstake, v => { S.bstake = v; buildIntro(); });
@@ -2619,7 +3137,7 @@ function openOptions() {
   ov.addEventListener('click', e => { if (e.target === ov) close(); });
   main();
 }
-function scenePVToken() { pv.scene.remove(pv.token); pv.token = makeToken(save.char, PCOL[0]); pv.token.scale.setScalar(1.25); pv.scene.add(pv.token); pvRefresh(); }
+function scenePVToken() { pv.scene.remove(pv.token); pv.token = makeToken(pv.cfg && pv.cfg.char != null ? pv.cfg.char : save.char, PCOL[0]); pv.token.userData.fxo = pv.fx; pv.token.scale.multiplyScalar(1.25); pv.scene.add(pv.token); pvRefresh(); }
 
 /* ---- chơi với máy ---- */
 function startBot() {
@@ -2692,9 +3210,9 @@ function renderLobby() {
 function leaveLobby() { if (window.Voice) { Voice.stop(); updateVoiceUI(); } L.offs.forEach(f => { try { f(); } catch (e) { } }); L.offs = []; if (L.rm) { L.rm.leave().catch(() => { }); L.rm = null; } showScr('scrMain'); }
 function hostStart() {
   const ps = sortedHumans().filter(p => (p.presence.cn | 0) >= L.stake).slice(0, L.size), used = [];
-  const free = k => { for (let j = 0; j < 4; j++) { const c = (k + j) % 4; if (!used.includes(c)) { used.push(c); return c; } } used.push(k); return k; };
+  const free = k => { for (let j = 0; j < 12; j++) { const c = (k + j) % 12; if (!used.includes(c)) { used.push(c); return c; } } used.push(k); return k; };
   const pl = ps.map(p => ({ peer: p.peer, name: cleanName(p.presence.n), kind: free(validKind(p.presence.k)), cos: cleanCos(p.presence.cos), inv: cleanInv(p.presence.inv) }));
-  while (pl.length < L.size) pl.push({ bot: 1, kind: free(pl.length % 4) });
+  while (pl.length < L.size) pl.push({ bot: 1, kind: free(pl.length % 12) });
   const d = { seed: Math.floor(Math.random() * 2147483647), lv: L.level, st: L.stake, pl };
   for (let i = 0; i < 6; i++) setTimeout(() => { if (L.rm) L.rm.emit('start', d).catch(() => { }); }, i * 1200);
   beginOnline(d);
@@ -2854,6 +3372,7 @@ html,body{height:100%;height:100dvh;width:100%;position:fixed;inset:0;overscroll
 }
 #players.many{gap:2px}#players.many .pc{min-width:112px;padding:2px 7px 2px 5px}#players.many .pc .av{font-size:17px}#players.many .pc b{font-size:11px}#players.many .pc .mn{font-size:13px}#players.many .pc .st{display:none}
 #btnSound,#btnCam,#btnSpin{display:none!important}
+.ch.lock{opacity:.5;filter:grayscale(.55)}
 </style>
 </body>
 </html>
